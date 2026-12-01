@@ -54,6 +54,25 @@ class ProfileForm(forms.Form):
             raise ValidationError("This email address is already in use.")
         return email
 
+    def clean_contact_number(self):
+        contact_number = " ".join(self.cleaned_data["contact_number"].split())
+        if not contact_number:
+            return ""
+        digits = [ch for ch in contact_number if ch.isdigit()]
+        if not all(ch.isdigit() or ch in "+-() " for ch in contact_number) or not (
+            7 <= len(digits) <= 15
+        ):
+            raise ValidationError(
+                "Enter a valid contact number with 7 to 15 digits."
+            )
+        return contact_number
+
+    def clean_location(self):
+        return " ".join(self.cleaned_data["location"].split())
+
+    def clean_learning_goal(self):
+        return " ".join(self.cleaned_data["learning_goal"].split())
+
     def save(self):
         first_name, *remaining_names = self.cleaned_data["full_name"].split(maxsplit=1)
         last_name = remaining_names[0] if remaining_names else ""

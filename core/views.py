@@ -105,14 +105,14 @@ def _delete_audio_files(storage, names):
             storage.delete(audio_name)
 
 
-@login_required
-@require_safe
-def learner_dashboard(request):
-    _require_role(request, User.Role.LEARNER)
+_CURVE_OFFSETS = (0, -54, -76, -34, 42, 74, 38, 0)
+_RING_CIRCUMFERENCE = 251.33
 
-    today = timezone.localdate()
+
+def _build_learning_path(user, practice_records=None):
     published_lessons = list(
         Lesson.objects.filter(is_published=True)
+        .select_related("category")
         .annotate(phrase_count=Count("phrases"))
         .only(
             "id",
@@ -122,15 +122,16 @@ def learner_dashboard(request):
             "summary",
             "estimated_minutes",
             "position",
+            "category__name",
+            "category__slug",
         )
         .order_by("position", "id")
     )
     published_lesson_ids = [lesson.id for lesson in published_lessons]
-
     progress_records = (
         list(
             LessonProgress.objects.filter(
-                user=request.user,
+                user=user,
                 lesson_id__in=published_lesson_ids,
                 completed_at__isnull=False,
             ).values_list("lesson_id", "completed_at")
@@ -139,13 +140,227 @@ def learner_dashboard(request):
         else []
     )
     completed_lesson_ids = {lesson_id for lesson_id, _ in progress_records}
-    completed_lesson_count = len(completed_lesson_ids)
 
+    if practice_records is None:
+        practice_records = list(
+            PhrasePractice.objects.filter(user=user).values_list(
+                "phrase__lesson_id", "last_practiced_at"
+            )
+        )
+    practiced_count_by_lesson = {}
+    for lesson_id, _ in practice_records:
+        practiced_count_by_lesson[lesson_id] = (
+            practiced_count_by_lesson.get(lesson_id, 0) + 1
+        )
+
+    unlocked_lesson_ids = set(completed_lesson_ids)
+    current_lesson = next(
+        (lesson for lesson in published_lessons if lesson.id not in completed_lesson_ids),
+        None,
+    )
+    if current_lesson is not None:
+        unlocked_lesson_ids.add(current_lesson.id)
+    elif published_lessons:
+        current_lesson = published_lessons[0]
+
+    required_lesson_by_id = {}
+    lesson_nodes_by_id = {}
+    path_items = []
+    current_found = False
+    previous_title = ""
+    visual_row = 0
+
+    for index, lesson in enumerate(published_lessons, start=1):
+        is_completed = lesson.id in completed_lesson_ids
+        phrase_total = lesson.phrase_count or 0
+        practiced_in_lesson = min(
+            practiced_count_by_lesson.get(lesson.id, 0),
+            phrase_total,
+        ) if phrase_total else 0
+
+        if is_completed:
+            state = "completed"
+            is_current = False
+            is_unlocked = True
+            progress_percent = 100
+            cta_label = "PRACTICE AGAIN"
+            badge_text = "DONE"
+            detail = (
+                f"Completed · {phrase_total} phrases · +20 XP"
+                if phrase_total
+                else "Completed · +20 XP"
+            )
+        elif not current_found:
+            current_found = True
+            state = "current"
+            is_current = True
+            is_unlocked = True
+            progress_percent = (
+                round(practiced_in_lesson / phrase_total * 100) if phrase_total else 0
+            )
+            cta_label = "CONTINUE +20 XP" if practiced_in_lesson else "START +20 XP"
+            badge_text = "CONTINUE" if practiced_in_lesson else "START"
+            if practiced_in_lesson and phrase_total:
+                detail = f"In progress · {practiced_in_lesson}/{phrase_total} phrases"
+            elif phrase_total:
+                prefix = "Next up" if completed_lesson_ids else "Start here"
+                detail = f"{prefix} · {phrase_total} phrases · +20 XP"
+            else:
+                detail = "Start here · +20 XP"
+        else:
+            state = "locked"
+            is_current = False
+            is_unlocked = False
+            progress_percent = 0
+            cta_label = "LOCKED"
+            badge_text = "LOCKED"
+            detail = (
+                f"Complete {previous_title} to unlock"
+                if previous_title
+                else lesson.summary
+            )
+            required_lesson_by_id[lesson.id] = current_lesson
+
+        unlock_message = (
+            f'Complete "{current_lesson.title}" first to unlock "{lesson.title}".'
+            if not is_unlocked and current_lesson
+            else (
+                f'Complete "{previous_title}" first to unlock this lesson.'
+                if previous_title
+                else ""
+            )
+        )
+        ring_dashoffset = round(
+            _RING_CIRCUMFERENCE * (1 - progress_percent / 100), 2
+        )
+        node = {
+            "kind": "lesson",
+            "index": index,
+            "number": f"{index:02d}",
+            "id": lesson.id,
+            "title": lesson.title,
+            "slug": lesson.slug,
+            "category_name": lesson.category.name,
+            "situation": lesson.situation,
+            "summary": lesson.summary,
+            "estimated_minutes": lesson.estimated_minutes,
+            "state": state,
+            "is_completed": is_completed,
+            "is_current": is_current,
+            "is_unlocked": is_unlocked,
+            "phrase_total": phrase_total,
+            "practiced_count": practiced_in_lesson,
+            "progress_percent": progress_percent,
+            "ring_dasharray": _RING_CIRCUMFERENCE,
+            "ring_dashoffset": ring_dashoffset,
+            "offset_px": _CURVE_OFFSETS[visual_row % len(_CURVE_OFFSETS)],
+            "cta_label": cta_label,
+            "badge_text": badge_text,
+            "detail": detail,
+            "unlock_message": unlock_message,
+            "url": reverse("core:lesson_detail", kwargs={"slug": lesson.slug}),
+        }
+        path_items.append(node)
+        lesson_nodes_by_id[lesson.id] = node
+        previous_title = lesson.title
+        visual_row += 1
+
+        if index == 2 and len(published_lessons) >= 4:
+            first_two_done = (
+                published_lessons[0].id in completed_lesson_ids
+                and published_lessons[1].id in completed_lesson_ids
+            )
+            path_items.append(
+                {
+                    "kind": "chest",
+                    "title": "Milestone Chest",
+                    "state": "unlocked" if first_two_done else "locked",
+                    "is_unlocked": first_two_done,
+                    "offset_px": _CURVE_OFFSETS[visual_row % len(_CURVE_OFFSETS)],
+                    "description": (
+                        "Great momentum! You completed your first 2 everyday Cebuano conversations."
+                        if first_two_done
+                        else "Complete the first 2 lessons in order to open this milestone chest."
+                    ),
+                }
+            )
+            visual_row += 1
+
+    if published_lessons:
+        all_done = len(completed_lesson_ids) >= len(published_lessons)
+        path_items.append(
+            {
+                "kind": "trophy",
+                "title": "Cebuano Trail Trophy",
+                "state": "unlocked" if all_done else "locked",
+                "is_unlocked": all_done,
+                "offset_px": 0,
+                "description": (
+                    "Maayo kaayo! You completed every lesson in the trail from start to finish."
+                    if all_done
+                    else "Complete every lesson tile in order to claim your trail trophy."
+                ),
+            }
+        )
+
+    return {
+        "published_lessons": published_lessons,
+        "progress_records": progress_records,
+        "completed_lesson_ids": completed_lesson_ids,
+        "completed_lesson_count": len(completed_lesson_ids),
+        "unlocked_lesson_ids": unlocked_lesson_ids,
+        "current_lesson": current_lesson,
+        "required_lesson_by_id": required_lesson_by_id,
+        "lesson_nodes_by_id": lesson_nodes_by_id,
+        "practiced_count_by_lesson": practiced_count_by_lesson,
+        "path_items": path_items,
+        "all_lessons_completed": bool(
+            published_lessons and len(completed_lesson_ids) >= len(published_lessons)
+        ),
+    }
+
+
+def _get_locked_lesson_redirect(user, lesson_id):
+    ordered_lessons = list(
+        Lesson.objects.filter(is_published=True)
+        .order_by("position", "id")
+        .values_list("id", "title", "slug")
+    )
+    completed_ids = set(
+        LessonProgress.objects.filter(
+            user=user,
+            lesson__is_published=True,
+            completed_at__isnull=False,
+        ).values_list("lesson_id", flat=True)
+    )
+    if lesson_id in completed_ids:
+        return None
+    for lid, title, slug in ordered_lessons:
+        if lid in completed_ids:
+            continue
+        if lid == lesson_id:
+            return None
+        return (lid, title, slug)
+    return None
+
+
+@login_required
+@require_safe
+def learner_dashboard(request):
+    _require_role(request, User.Role.LEARNER)
+
+    today = timezone.localdate()
     practice_records = list(
         PhrasePractice.objects.filter(user=request.user).values_list(
             "phrase__lesson_id", "last_practiced_at"
         )
     )
+    path_data = _build_learning_path(request.user, practice_records=practice_records)
+    published_lessons = path_data["published_lessons"]
+    progress_records = path_data["progress_records"]
+    completed_lesson_ids = path_data["completed_lesson_ids"]
+    completed_lesson_count = path_data["completed_lesson_count"]
+    current_lesson = path_data["current_lesson"]
 
     attempts = list(
         LessonAttempt.objects.filter(user=request.user)
@@ -168,11 +383,7 @@ def learner_dashboard(request):
                 completed_today_ids.add(lesson_id)
                 minutes_practiced_today += lesson_minutes_by_id.get(lesson_id, 5)
 
-    practiced_count_by_lesson = {}
     for lesson_id, practiced_at in practice_records:
-        practiced_count_by_lesson[lesson_id] = (
-            practiced_count_by_lesson.get(lesson_id, 0) + 1
-        )
         if practiced_at:
             practiced_date = timezone.localtime(practiced_at).date()
             activity_dates.add(practiced_date)
@@ -199,52 +410,10 @@ def learner_dashboard(request):
         milestones.append("Checkpoint Passed")
     if minutes_practiced_today >= daily_goal_target:
         milestones.append("Daily Goal Reached")
-    if published_lessons and completed_lesson_count >= len(published_lessons):
+    if path_data["all_lessons_completed"]:
         milestones.append("Trail Finisher")
     achievements_count = len(milestones)
     latest_achievement = milestones[-1] if milestones else ""
-
-    current_lesson = next(
-        (lesson for lesson in published_lessons if lesson.id not in completed_lesson_ids),
-        published_lessons[0] if published_lessons else None,
-    )
-
-    trail_steps = []
-    current_found = False
-    previous_title = ""
-    for index, lesson in enumerate(published_lessons, start=1):
-        is_completed = lesson.id in completed_lesson_ids
-        phrase_total = lesson.phrase_count or 5
-        practiced_in_lesson = practiced_count_by_lesson.get(lesson.id, 0)
-        if is_completed:
-            state = "completed"
-            detail = f"Completed · {phrase_total} phrases · +20 XP"
-        elif not current_found:
-            current_found = True
-            state = "current"
-            if practiced_in_lesson:
-                detail = f"In progress · {practiced_in_lesson}/{phrase_total} phrases practiced · +20 XP"
-            else:
-                prefix = "Next up" if completed_lesson_count else "Start here"
-                detail = f"{prefix} · {phrase_total} phrases · +20 XP"
-        else:
-            state = "locked"
-            if previous_title:
-                detail = f"Complete {previous_title} to unlock · {phrase_total} phrases"
-            else:
-                detail = lesson.summary
-        previous_title = lesson.title
-        trail_steps.append(
-            {
-                "number": f"{index:02d}",
-                "title": lesson.title,
-                "situation": lesson.situation,
-                "detail": detail,
-                "state": state,
-                "url": lesson.slug,
-                "is_completed": is_completed,
-            }
-        )
 
     up_next_lesson = next(
         (
@@ -255,22 +424,23 @@ def learner_dashboard(request):
         ),
         None,
     )
-    if up_next_lesson:
+    if up_next_lesson and current_lesson:
         up_next_title = up_next_lesson.title
         up_next_description = (
             f"{up_next_lesson.summary} Unlock it after {current_lesson.title}."
-            if current_lesson
-            else up_next_lesson.summary
         )
-        up_next_url = reverse("core:lesson_detail", kwargs={"slug": up_next_lesson.slug})
+        up_next_url = reverse("core:lesson_detail", kwargs={"slug": current_lesson.slug})
+        up_next_is_locked = True
     elif current_lesson and current_lesson.id not in completed_lesson_ids:
         up_next_title = current_lesson.title
         up_next_description = current_lesson.summary
         up_next_url = reverse("core:lesson_detail", kwargs={"slug": current_lesson.slug})
+        up_next_is_locked = False
     else:
         up_next_title = "Explore the Phrasebook"
         up_next_description = "You completed every lesson in the trail! Review phrases or request a new one."
         up_next_url = reverse("core:phrasebook")
+        up_next_is_locked = False
 
     if minutes_practiced_today >= daily_goal_target:
         bito_heading = "You hit today’s goal!"
@@ -290,9 +460,7 @@ def learner_dashboard(request):
         {
             "completed_lesson_count": completed_lesson_count,
             "total_lesson_target": total_lesson_target,
-            "all_lessons_completed": bool(
-                published_lessons and completed_lesson_count >= len(published_lessons)
-            ),
+            "all_lessons_completed": path_data["all_lessons_completed"],
             "streak_days": streak_days,
             "xp_points": xp_points,
             "minutes_practiced_today": minutes_practiced_today,
@@ -302,11 +470,12 @@ def learner_dashboard(request):
             "recent_quiz_lesson": latest_attempt[3] if latest_attempt else "",
             "achievements_count": achievements_count,
             "latest_achievement": latest_achievement,
-            "trail_steps": trail_steps,
+            "path_items": path_data["path_items"],
             "current_lesson": current_lesson,
             "up_next_title": up_next_title,
             "up_next_description": up_next_description,
             "up_next_url": up_next_url,
+            "up_next_is_locked": up_next_is_locked,
             "bito_heading": bito_heading,
             "bito_copy": bito_copy,
             "show_welcome_banner": completed_lesson_count == 0 and not practice_records,
@@ -347,9 +516,17 @@ def _require_role(request, role):
 @require_safe
 def lesson_list(request):
     _require_role(request, User.Role.LEARNER)
+    path_data = _build_learning_path(request.user)
     category = None
-    lessons = Lesson.objects.none()
+    lessons = []
     category_slug = request.GET.get("category", "")
+    categories = list(
+        LessonCategory.objects.annotate(
+            published_count=Count("lessons", filter=Q(lessons__is_published=True)),
+        )
+        .filter(published_count__gt=0)
+        .order_by("name")
+    )
     if category_slug:
         category = get_object_or_404(
             LessonCategory.objects.filter(
@@ -359,46 +536,29 @@ def lesson_list(request):
             ),
             slug=category_slug,
         )
-        lessons = (
+        filtered_qs = (
             Lesson.objects.filter(is_published=True, category=category)
             .select_related("category")
             .only("id", "title", "slug", "situation", "summary", "position", "category__name")
-            .order_by("position", "title")
+            .order_by("position", "id")
         )
-        categories = []
-        published_lesson_count = 0
-        completed_lesson_count = 0
-        lesson_progress_percent = 0
-    else:
-        first_lesson_summary = Subquery(
-            Lesson.objects.filter(is_published=True, category=OuterRef("pk"))
-            .order_by("position", "title")
-            .values("summary")[:1]
-        )
-        categories = list(
-            LessonCategory.objects.annotate(
-                published_count=Count("lessons", filter=Q(lessons__is_published=True)),
-                display_description=Case(
-                    When(description="", then=first_lesson_summary),
-                    default="description",
-                ),
-            ).filter(published_count__gt=0)
-        )
-        published_lesson_count = sum(c.published_count for c in categories)
-        completed_lesson_count = (
-            LessonProgress.objects.filter(
-                user=request.user,
-                lesson__is_published=True,
-                completed_at__isnull=False,
-            ).count()
-            if published_lesson_count
-            else 0
-        )
-        lesson_progress_percent = (
-            round(completed_lesson_count / published_lesson_count * 100)
-            if published_lesson_count
-            else 0
-        )
+        nodes_by_id = path_data["lesson_nodes_by_id"]
+        for lesson in filtered_qs:
+            node = nodes_by_id.get(lesson.id, {})
+            lesson.path_state = node.get("state", "locked")
+            lesson.is_unlocked = node.get("is_unlocked", False)
+            lesson.is_completed = node.get("is_completed", False)
+            lesson.is_current = node.get("is_current", False)
+            lesson.unlock_message = node.get("unlock_message", "")
+            lessons.append(lesson)
+
+    published_lesson_count = len(path_data["published_lessons"])
+    completed_lesson_count = path_data["completed_lesson_count"]
+    lesson_progress_percent = (
+        round(completed_lesson_count / published_lesson_count * 100)
+        if published_lesson_count
+        else 0
+    )
     return render(
         request,
         "core/lesson_list.html",
@@ -406,6 +566,9 @@ def lesson_list(request):
             "categories": categories,
             "lessons": lessons,
             "category_filter": category,
+            "path_items": path_data["path_items"],
+            "current_lesson": path_data["current_lesson"],
+            "all_lessons_completed": path_data["all_lessons_completed"],
             "completed_lesson_count": completed_lesson_count,
             "published_lesson_count": published_lesson_count,
             "lesson_progress_percent": lesson_progress_percent,
@@ -420,6 +583,22 @@ def lesson_detail(request, slug):
     lesson = get_object_or_404(
         Lesson.objects.select_related("category"), slug=slug, is_published=True
     )
+    locked_req = _get_locked_lesson_redirect(request.user, lesson.id)
+    if locked_req is not None:
+        _, req_title, _ = locked_req
+        messages.info(
+            request,
+            f'Complete "{req_title}" first to unlock "{lesson.title}".',
+        )
+        return redirect("core:lesson_list")
+
+    progress = (
+        LessonProgress.objects.filter(user=request.user, lesson=lesson)
+        .only("completed_at")
+        .first()
+    )
+    lesson_completed = bool(progress and progress.completed_at)
+
     phrases = list(
         lesson.phrases.annotate(
             is_practiced=Exists(
@@ -430,15 +609,28 @@ def lesson_detail(request, slug):
         )
     )
     completed_count = 0
+    first_unpracticed_found = False
     for display_position, phrase in enumerate(phrases, start=1):
         phrase.display_position = display_position
         if phrase.is_practiced:
             completed_count += 1
+            phrase.state = "completed"
+            phrase.is_unlocked = True
+        elif not first_unpracticed_found:
+            first_unpracticed_found = True
+            phrase.state = "current"
+            phrase.is_unlocked = True
+        else:
+            phrase.state = "locked" if not lesson_completed else "completed"
+            phrase.is_unlocked = lesson_completed
+
     requested_phrase_id = request.GET.get("phrase")
     current_phrase = None
     if requested_phrase_id and requested_phrase_id.isdigit():
         target_id = int(requested_phrase_id)
-        current_phrase = next((p for p in phrases if p.pk == target_id), None)
+        candidate = next((p for p in phrases if p.pk == target_id), None)
+        if candidate is not None and candidate.is_unlocked:
+            current_phrase = candidate
     if current_phrase is None:
         current_phrase = next(
             (phrase for phrase in phrases if not phrase.is_practiced),
@@ -449,15 +641,8 @@ def lesson_detail(request, slug):
         current_idx = next(
             (i for i, p in enumerate(phrases) if p.pk == current_phrase.pk), 0
         )
-        next_phrase = next(
-            (p for p in phrases[current_idx + 1 :] if not p.is_practiced),
-            phrases[(current_idx + 1) % len(phrases)] if len(phrases) > 1 else None,
-        )
-    progress = (
-        LessonProgress.objects.filter(user=request.user, lesson=lesson)
-        .only("completed_at")
-        .first()
-    )
+        if current_idx + 1 < len(phrases):
+            next_phrase = phrases[current_idx + 1]
     next_lesson = (
         Lesson.objects.filter(is_published=True)
         .exclude(pk=lesson.pk)
@@ -465,7 +650,7 @@ def lesson_detail(request, slug):
         .order_by("position", "pk")
         .only("title", "slug")
         .first()
-        if progress and progress.completed_at
+        if lesson_completed
         else None
     )
     last_attempt = (
@@ -477,6 +662,7 @@ def lesson_detail(request, slug):
     )
     phrase_count = len(phrases)
     practice_percent = round(completed_count / phrase_count * 100) if phrase_count else 0
+    all_phrases_practiced = bool(phrase_count and completed_count >= phrase_count)
     return render(
         request,
         "core/lesson_detail.html",
@@ -486,9 +672,11 @@ def lesson_detail(request, slug):
             "current_phrase": current_phrase,
             "next_phrase": next_phrase,
             "next_lesson": next_lesson,
+            "next_lesson_unlocked": bool(lesson_completed and next_lesson),
             "practiced_count": completed_count,
             "phrase_count": phrase_count,
             "practice_percent": practice_percent,
+            "all_phrases_practiced": all_phrases_practiced,
             "progress": progress,
             "last_attempt": last_attempt,
         },
@@ -500,11 +688,43 @@ def lesson_detail(request, slug):
 def record_phrase_practice(request, slug, phrase_id):
     _require_role(request, User.Role.LEARNER)
     phrase = get_object_or_404(
-        LessonPhrase.objects.only("id", "lesson_id"),
+        LessonPhrase.objects.only("id", "lesson_id", "position"),
         pk=phrase_id,
         lesson__slug=slug,
         lesson__is_published=True,
     )
+    locked_req = _get_locked_lesson_redirect(request.user, phrase.lesson_id)
+    if locked_req is not None:
+        _, req_title, _ = locked_req
+        return JsonResponse(
+            {"error": f'Complete "{req_title}" first to unlock this lesson.'},
+            status=403,
+        )
+
+    ordered_phrases = list(
+        LessonPhrase.objects.filter(lesson_id=phrase.lesson_id)
+        .order_by("position", "id")
+        .values_list("id", flat=True)
+    )
+    practiced_ids = set(
+        PhrasePractice.objects.filter(
+            user=request.user, phrase_id__in=ordered_phrases
+        ).values_list("phrase_id", flat=True)
+    )
+    lesson_completed = LessonProgress.objects.filter(
+        user=request.user, lesson_id=phrase.lesson_id, completed_at__isnull=False
+    ).exists()
+
+    if not lesson_completed and phrase.pk not in practiced_ids:
+        first_unpracticed_id = next(
+            (pid for pid in ordered_phrases if pid not in practiced_ids), None
+        )
+        if first_unpracticed_id is not None and phrase.pk != first_unpracticed_id:
+            return JsonResponse(
+                {"error": "Practice the previous phrase first."},
+                status=400,
+            )
+
     now = timezone.now()
     updated = PhrasePractice.objects.filter(
         user=request.user, phrase=phrase
@@ -525,22 +745,12 @@ def record_phrase_practice(request, slug, phrase_id):
                 practice_count=F("practice_count") + 1,
                 last_practiced_at=now,
             )
-    counts = (
-        LessonPhrase.objects.filter(lesson_id=phrase.lesson_id)
-        .annotate(
-            is_practiced=Exists(
-                PhrasePractice.objects.filter(
-                    user=request.user, phrase_id=OuterRef("pk")
-                )
-            )
-        )
-        .aggregate(
-            phrase_count=Count("id"),
-            practiced_count=Count("id", filter=Q(is_practiced=True)),
-        )
+    practiced_ids.add(phrase.pk)
+    phrase_count = len(ordered_phrases)
+    practiced_count = len(practiced_ids)
+    next_phrase_id = next(
+        (pid for pid in ordered_phrases if pid not in practiced_ids), None
     )
-    practiced_count = counts["practiced_count"]
-    phrase_count = counts["phrase_count"]
     return JsonResponse(
         {
             "practiced_count": practiced_count,
@@ -548,6 +758,11 @@ def record_phrase_practice(request, slug, phrase_id):
             "progress_percent": round(practiced_count / phrase_count * 100)
             if phrase_count
             else 0,
+            "next_phrase_id": next_phrase_id,
+            "all_phrases_practiced": bool(
+                phrase_count and practiced_count >= phrase_count
+            ),
+            "practiced_phrase_ids": [pid for pid in ordered_phrases if pid in practiced_ids],
         }
     )
 
@@ -557,10 +772,19 @@ def record_phrase_practice(request, slug, phrase_id):
 def submit_lesson_checkpoint(request, slug):
     _require_role(request, User.Role.LEARNER)
     lesson = get_object_or_404(
-        Lesson.objects.only("id", "slug", "checkpoint_question", "checkpoint_correct_answer"),
+        Lesson.objects.only("id", "title", "slug", "checkpoint_question", "checkpoint_correct_answer"),
         slug=slug,
         is_published=True,
     )
+    locked_req = _get_locked_lesson_redirect(request.user, lesson.id)
+    if locked_req is not None:
+        _, req_title, _ = locked_req
+        messages.error(
+            request,
+            f'Complete "{req_title}" first before taking this checkpoint.',
+        )
+        return redirect("core:lesson_list")
+
     selected_answer = request.POST.get("selected_answer", "")
     if selected_answer not in {"A", "B"} or not lesson.checkpoint_question:
         messages.error(request, "Choose an answer for this lesson checkpoint.")
@@ -593,10 +817,19 @@ def submit_lesson_checkpoint(request, slug):
 def complete_lesson(request, slug):
     _require_role(request, User.Role.LEARNER)
     lesson = get_object_or_404(
-        Lesson.objects.only("id", "slug", "checkpoint_question"),
+        Lesson.objects.only("id", "title", "slug", "checkpoint_question"),
         slug=slug,
         is_published=True,
     )
+    locked_req = _get_locked_lesson_redirect(request.user, lesson.id)
+    if locked_req is not None:
+        _, req_title, _ = locked_req
+        messages.error(
+            request,
+            f'Complete "{req_title}" first to unlock "{lesson.title}".',
+        )
+        return redirect("core:lesson_list")
+
     if lesson.checkpoint_question:
         messages.error(request, "Complete the lesson checkpoint to finish this lesson.")
     else:

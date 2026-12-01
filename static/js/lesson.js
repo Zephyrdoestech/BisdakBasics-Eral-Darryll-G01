@@ -25,6 +25,79 @@ document.addEventListener("click", async (event) => {
   }
 });
 
+document.addEventListener("click", (event) => {
+  const speakBtn = event.target.closest("[data-speak-phrase]");
+  if (speakBtn) {
+    const text = speakBtn.dataset.speakPhrase;
+    if (!("speechSynthesis" in window) || !text) {
+      if (audioStatus) audioStatus.textContent = "Browser speech preview is unavailable here. Try reading the phrase aloud!";
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = 0.88;
+    utterance.onend = () => {
+      if (audioStatus) audioStatus.textContent = "Preview finished. Now try saying the phrase yourself!";
+    };
+    window.speechSynthesis.speak(utterance);
+    if (audioStatus) audioStatus.textContent = "Playing pronunciation preview.";
+    return;
+  }
+
+  const lockedStep = event.target.closest("[data-locked-step]");
+  if (lockedStep) {
+    if (audioStatus) audioStatus.textContent = "Practice the current phrase first to unlock the next tile.";
+  }
+});
+
+const markPracticedButton = document.querySelector("[data-mark-practiced]");
+if (markPracticedButton) {
+  markPracticedButton.addEventListener("click", async () => {
+    const csrfInput = document.querySelector("[name=csrfmiddlewaretoken]");
+    const url = markPracticedButton.dataset.practiceUrl;
+    if (!url || !csrfInput) return;
+
+    markPracticedButton.disabled = true;
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "X-CSRFToken": csrfInput.value,
+          "Accept": "application/json",
+        },
+      });
+      if (!response.ok) throw new Error("Could not save phrase practice");
+      const result = await response.json();
+      const practicedCountEl = document.getElementById("practiced-count");
+      const phraseCountEl = document.getElementById("phrase-count");
+      const practiceProgressEl = document.getElementById("practice-progress");
+      const progressBar = document.querySelector("[role=progressbar]");
+      if (practicedCountEl) practicedCountEl.textContent = result.practiced_count;
+      if (phraseCountEl) phraseCountEl.textContent = result.phrase_count;
+      if (practiceProgressEl) practiceProgressEl.style.width = `${result.progress_percent}%`;
+      if (progressBar) progressBar.setAttribute("aria-valuenow", result.progress_percent);
+
+      const nextPhraseUrl = markPracticedButton.dataset.nextPhraseUrl;
+      if (nextPhraseUrl) {
+        window.location.assign(nextPhraseUrl);
+        return;
+      }
+      const checkpointEl = document.getElementById("lesson-checkpoint");
+      if (checkpointEl) {
+        checkpointEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (audioStatus) audioStatus.textContent = "All phrases practiced! Complete the quick checkpoint below.";
+      } else {
+        window.location.reload();
+      }
+    } catch {
+      if (audioStatus) audioStatus.textContent = "Could not save practice progress. Please try again.";
+    } finally {
+      markPracticedButton.disabled = false;
+    }
+  });
+}
+
 const recordingPanel = document.querySelector("[data-recording-panel]");
 if (recordingPanel) {
   const startButton = recordingPanel.querySelector("[data-start-recording]");

@@ -1,0 +1,156 @@
+{% load static %}
+<div class="duopath{% if compact %} duopath--compact{% endif %}" data-duopath>
+  <div class="duopath-divider">
+    <span>{{ path_heading|default:"Everyday Cebuano Trail" }}</span>
+  </div>
+
+  <div class="duopath-stage">
+    <div class="duopath-track">
+      {% for item in path_items %}
+        <div class="duopath-node-wrap duopath-node-wrap--{{ item.kind }} duopath-node-wrap--{{ item.state }}" style="--offset: {{ item.offset_px }}px;">
+          {% if item.kind == "lesson" %}
+            {% if item.is_current %}
+              <div class="duopath-start-pill" aria-hidden="true">{{ item.badge_text }}</div>
+            {% endif %}
+
+            <div class="duopath-tile-shell">
+              {% if item.is_current %}
+                <svg class="duopath-ring" viewBox="0 0 96 96" aria-hidden="true">
+                  <circle class="duopath-ring__track" cx="48" cy="48" r="40" />
+                  <circle
+                    class="duopath-ring__fill"
+                    cx="48"
+                    cy="48"
+                    r="40"
+                    stroke-dasharray="{{ item.ring_dasharray }}"
+                    stroke-dashoffset="{{ item.ring_dashoffset }}"
+                  />
+                </svg>
+              {% endif %}
+
+              <button
+                type="button"
+                class="duopath-tile duopath-tile--{{ item.state }}"
+                data-path-tile
+                data-tile-state="{{ item.state }}"
+                aria-expanded="false"
+                aria-controls="popover-{{ path_id }}-{{ forloop.counter }}"
+                aria-label="Lesson {{ item.index }}: {{ item.title }} ({{ item.state }})"
+              >
+                {% if item.is_completed %}
+                  <svg class="duopath-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                {% elif item.is_current %}
+                  <svg class="duopath-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M12 2.6l2.83 5.73 6.32.92-4.57 4.46 1.08 6.29L12 17.03 6.34 20l1.08-6.29L2.85 9.25l6.32-.92L12 2.6z" />
+                  </svg>
+                {% else %}
+                  <svg class="duopath-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M17 9h-1V7a4 4 0 10-8 0v2H7a2 2 0 00-2 2v8a2 2 0 002 2h10a2 2 0 002-2v-8a2 2 0 00-2-2zm-7-2a2 2 0 114 0v2h-4V7z" />
+                  </svg>
+                {% endif %}
+              </button>
+            </div>
+
+            <span class="duopath-node-label">{{ item.number }} · {{ item.title }}</span>
+
+            <div
+              class="duopath-popover duopath-popover--{{ item.state }}"
+              id="popover-{{ path_id }}-{{ forloop.counter }}"
+              role="dialog"
+              aria-label="{{ item.title }}"
+              hidden
+            >
+              <p class="duopath-popover__eyebrow">Lesson {{ item.index }} · {{ item.category_name }}</p>
+              <h3>{{ item.title }}</h3>
+              <p class="duopath-popover__copy">{{ item.detail }}</p>
+              {% if item.is_unlocked %}
+                <a class="duopath-popover__btn" href="{{ item.url }}">{{ item.cta_label }}</a>
+              {% else %}
+                <p class="duopath-popover__lock-note">{{ item.unlock_message }}</p>
+                <span class="duopath-popover__btn duopath-popover__btn--disabled" aria-disabled="true">LOCKED</span>
+                <button type="button" class="duopath-popover__jump" data-jump-current>Go to active lesson →</button>
+              {% endif %}
+            </div>
+
+          {% elif item.kind == "chest" %}
+            <div class="duopath-tile-shell">
+              <button
+                type="button"
+                class="duopath-tile duopath-tile--chest duopath-tile--{{ item.state }}"
+                data-path-tile
+                data-tile-state="{{ item.state }}"
+                aria-expanded="false"
+                aria-controls="popover-{{ path_id }}-{{ forloop.counter }}"
+                aria-label="{{ item.title }} ({{ item.state }})"
+              >
+                <svg class="duopath-icon duopath-icon--chest" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M4 8a3 3 0 013-3h10a3 3 0 013 3v2H4V8zm0 4h16v6a2 2 0 01-2 2H6a2 2 0 01-2-2v-6zm7 1v3h2v-3h-2z" />
+                </svg>
+              </button>
+            </div>
+            <span class="duopath-node-label">{{ item.title }}</span>
+            <div
+              class="duopath-popover duopath-popover--{{ item.state }}"
+              id="popover-{{ path_id }}-{{ forloop.counter }}"
+              role="dialog"
+              aria-label="{{ item.title }}"
+              hidden
+            >
+              <p class="duopath-popover__eyebrow">{% if item.is_unlocked %}Milestone unlocked{% else %}Milestone chest{% endif %}</p>
+              <h3>{{ item.title }}</h3>
+              <p class="duopath-popover__copy">{{ item.description }}</p>
+              {% if not item.is_unlocked %}
+                <button type="button" class="duopath-popover__jump" data-jump-current>Continue active lesson →</button>
+              {% endif %}
+            </div>
+
+          {% elif item.kind == "trophy" %}
+            <div class="duopath-tile-shell">
+              <button
+                type="button"
+                class="duopath-tile duopath-tile--trophy duopath-tile--{{ item.state }}"
+                data-path-tile
+                data-tile-state="{{ item.state }}"
+                aria-expanded="false"
+                aria-controls="popover-{{ path_id }}-{{ forloop.counter }}"
+                aria-label="{{ item.title }} ({{ item.state }})"
+              >
+                <svg class="duopath-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M6 3h12v3h3v3a4 4 0 01-4 4h-.5A5.5 5.5 0 0113 15.9V18h3v3H8v-3h3v-2.1A5.5 5.5 0 017.5 13H7a4 4 0 01-4-4V6h3V3zm-1 5v1a2 2 0 002 2V8H5zm14 0h-2v3a2 2 0 002-2V8z" />
+                </svg>
+              </button>
+            </div>
+            <span class="duopath-node-label">{{ item.title }}</span>
+            <div
+              class="duopath-popover duopath-popover--{{ item.state }}"
+              id="popover-{{ path_id }}-{{ forloop.counter }}"
+              role="dialog"
+              aria-label="{{ item.title }}"
+              hidden
+            >
+              <p class="duopath-popover__eyebrow">{% if item.is_unlocked %}Trail complete{% else %}Final goal{% endif %}</p>
+              <h3>{{ item.title }}</h3>
+              <p class="duopath-popover__copy">{{ item.description }}</p>
+              {% if item.is_unlocked %}
+                <a class="duopath-popover__btn" href="{% url 'core:phrasebook' %}">EXPLORE PHRASEBOOK</a>
+              {% else %}
+                <button type="button" class="duopath-popover__jump" data-jump-current>Go to active lesson →</button>
+              {% endif %}
+            </div>
+          {% endif %}
+        </div>
+      {% empty %}
+        <p class="lessons-empty">New situational lessons will appear here as soon as they are published.</p>
+      {% endfor %}
+    </div>
+
+    {% if path_items %}
+      <figure class="duopath-mascot" aria-hidden="true">
+        <img src="{% static 'images/figma-bito-tip.svg' %}" alt="" width="150" height="116" decoding="async">
+        <figcaption>Step by step, maayo kaayo!</figcaption>
+      </figure>
+    {% endif %}
+  </div>
+</div>

@@ -57,26 +57,11 @@
     </section>
 
     <section class="learner-trail-grid" aria-label="Learning trail and daily encouragement">
-      <div class="learner-trail-card">
+        <div class="learner-trail-card">
         <p class="learner-trail-card__eyebrow">{% if all_lessons_completed %}Trail complete{% elif completed_lesson_count %}Continue your trail{% else %}Your first little adventure{% endif %}</p>
         <h2>{% if all_lessons_completed %}Every situation unlocked.{% elif completed_lesson_count %}Keep the conversation going.{% else %}Let’s start a conversation.{% endif %}</h2>
 
-        <div class="learner-trail-nodes">
-          {% for step in trail_steps %}
-            <a class="learner-node learner-node--{{ step.state }}" href="{% url 'core:lesson_detail' step.url %}">
-              <span class="learner-node__badge">{% if step.is_completed %}✓{% else %}{{ step.number }}{% endif %}</span>
-              <span class="learner-node__details">
-                <strong>{{ step.title }}</strong>
-                <small>{{ step.detail }}</small>
-              </span>
-            </a>
-            {% if not forloop.last %}
-              <div class="learner-node-connector{% if step.is_completed %} learner-node-connector--completed{% endif %}" aria-hidden="true"><span></span></div>
-            {% endif %}
-          {% empty %}
-            <p class="lessons-empty">New situational lessons will appear here as soon as they are published.</p>
-          {% endfor %}
-        </div>
+        {% include "core/_learning_path.html" with path_id="dash" path_heading="Press a tile in order" compact=True %}
 
         {% if current_lesson %}
           <a class="lessons-button lessons-button--primary learner-trail-card__cta" href="{% url 'core:lesson_detail' current_lesson.slug %}">{% if all_lessons_completed %}Review Lessons{% elif completed_lesson_count %}Continue Learning: {{ current_lesson.title }}{% else %}Start Learning: {{ current_lesson.title }}{% endif %} <span aria-hidden="true">→</span></a>
@@ -130,3 +115,4 @@
   </main>
 </div>
 {% endblock %}
+{% block scripts %}<script src="{% static 'js/learn_path.js' %}" defer></script>{% endblock %}

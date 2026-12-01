@@ -2,14 +2,35 @@ import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from django.contrib.messages import get_messages
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db.models import Q
 from django.db.models.functions import Lower
-from django.test import SimpleTestCase, override_settings
+from django.template.loader import render_to_string
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.urls import reverse
 
 from accounts.forms import ProfileForm
-from accounts.models import User
+from accounts.models import Profile, User
+from .models import (
+    Lesson,
+    LessonAttempt,
+    LessonCategory,
+    LessonPhrase,
+    LessonProgress,
+    Phrase,
+    PhraseCategory,
+    PhrasePractice,
+    PhraseRequest,
+)
 from .storage import SupabaseAudioStorage
 from .views import _calculate_streak_days, _delete_audio_files, _extract_daily_goal_minutes
+
+
+TEST_STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+}
 
 
 class StaticAssetURLTests(SimpleTestCase):
@@ -24,7 +45,9 @@ class StaticAssetURLTests(SimpleTestCase):
         response = self.client.get("/", secure=True)
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'width="340" height="210" decoding="async" fetchpriority="high"')
+        self.assertContains(
+            response, 'width="340" height="210" decoding="async" fetchpriority="high"'
+        )
 
 
 class LearnerDashboardStreakTests(SimpleTestCase):
@@ -44,8 +67,12 @@ class LearnerDashboardStreakTests(SimpleTestCase):
         self.assertEqual(_calculate_streak_days(dates, today), 0)
 
     def test_extract_daily_goal_minutes_parses_goal_and_defaults(self):
-        user_with_goal = SimpleNamespace(profile=SimpleNamespace(learning_goal="Practice 25 minutes daily"))
-        user_out_of_range = SimpleNamespace(profile=SimpleNamespace(learning_goal="500 minutes"))
+        user_with_goal = SimpleNamespace(
+            profile=SimpleNamespace(learning_goal="Practice 25 minutes daily")
+        )
+        user_out_of_range = SimpleNamespace(
+            profile=SimpleNamespace(learning_goal="500 minutes")
+        )
         user_without_profile = SimpleNamespace(profile=None)
 
         self.assertEqual(_extract_daily_goal_minutes(user_with_goal), 25)
@@ -126,3 +153,731 @@ class SupabaseAudioStorageTests(SimpleTestCase):
                 "object/lesson-audio",
                 body=b'{"prefixes": ["lesson-audio/a.mp3", "lesson-audio/b.mp3"]}',
             )
+
+
+@override_settings(STORAGES=TEST_STORAGES)
+class CoreHardeningBaseTestCase(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin_user = User.objects.create_user(
+            username="admin.suite",
+            email="admin.suite@bisdakbasics.local",
+            password="AdminSuite123!",
+            first_name="Admin",
+            last_name="Suite",
+            role=User.Role.ADMIN,
+            is_staff=True,
+        )
+        cls.learner_a = User.objects.create_user(
+            username="learner.alpha",
+            email="learner.alpha@bisdakbasics.local",
+            password="LearnerAlpha123!",
+            first_name="Ana",
+            last_name="Reyes",
+            role=User.Role.LEARNER,
+        )
+        cls.learner_b = User.objects.create_user(
+            username="learner.beta",
+            email="learner.beta@bisdakbasics.local",
+            password="LearnerBeta123!",
+            first_name="Ben",
+            last_name="Cruz",
+            role=User.Role.LEARNER,
+        )
+        cls.lesson_category = LessonCategory.objects.create(
+            name="Travel Essentials",
+            description="Practical Cebuano for commuting and getting around.",
+        )
+        cls.published_lesson = Lesson.objects.create(
+            category=cls.lesson_category,
+            title="Riding a Jeepney",
+            situation="Commuting around Cebu",
+            summary="Pay your fare and ask the driver to stop.",
+            learning_objectives="State your stop and say thank you politely.",
+            difficulty=Lesson.Difficulty.BEGINNER,
+            estimated_minutes=8,
+            cebuano_text="Plite, palihog. Lugar lang!",
+            english_translation="Fare, please. Pull over here!",
+            checkpoint_question="How do you ask the jeepney driver to stop?",
+            checkpoint_option_a="Lugar lang!",
+            checkpoint_option_b="Maayong buntag!",
+            checkpoint_correct_answer="A",
+            position=10,
+            is_published=True,
+            created_by=cls.admin_user,
+        )
+        cls.published_phrase = LessonPhrase.objects.create(
+            lesson=cls.published_lesson,
+            cebuano_text="Plite, palihog.",
+            english_translation="Fare, please.",
+            usage_note="Pass your coins forward while saying this.",
+            position=1,
+        )
+        cls.draft_lesson = Lesson.objects.create(
+            category=cls.lesson_category,
+            title="Draft Taxi Dialogue",
+            situation="Airport pickup",
+            summary="Unpublished lesson draft.",
+            difficulty=Lesson.Difficulty.BEGINNER,
+            estimated_minutes=6,
+            cebuano_text="Palihog sa hotel.",
+            english_translation="To the hotel, please.",
+            position=11,
+            is_published=False,
+            created_by=cls.admin_user,
+        )
+        cls.draft_phrase = LessonPhrase.objects.create(
+            lesson=cls.draft_lesson,
+            cebuano_text="Palihog sa hotel.",
+            english_translation="To the hotel, please.",
+            position=1,
+        )
+        cls.phrase_category = PhraseCategory.objects.create(
+            name="Commuting",
+            description="Getting around town.",
+        )
+        cls.existing_phrase = Phrase.objects.create(
+            category=cls.phrase_category,
+            cebuano_text="Lugar lang!",
+            english_translation="Pull over here!",
+            situation="Riding a jeepney",
+            is_published=True,
+            created_by=cls.admin_user,
+        )
+
+    def _lesson_post_data(self, **overrides):
+        data = {
+            "title": "Coffee Shop Chat",
+            "category": self.lesson_category.pk,
+            "situation": "Ordering coffee",
+            "summary": "Order hot or iced coffee politely.",
+            "learning_objectives": "Ask for coffee and sugar in Cebuano.",
+            "difficulty": Lesson.Difficulty.BEGINNER,
+            "estimated_minutes": 10,
+            "cebuano_text": "Kape, palihog.",
+            "english_translation": "Coffee, please.",
+            "notes": "Add palihog for politeness.",
+            "checkpoint_question": "How do you ask for coffee politely?",
+            "checkpoint_option_a": "Kape, palihog.",
+            "checkpoint_option_b": "Tagpila ni?",
+            "checkpoint_correct_answer": "A",
+            "position": 12,
+            "is_published": "on",
+            "phrases-TOTAL_FORMS": "2",
+            "phrases-INITIAL_FORMS": "0",
+            "phrases-MIN_NUM_FORMS": "0",
+            "phrases-MAX_NUM_FORMS": "20",
+            "phrases-0-cebuano_text": "Kape, palihog.",
+            "phrases-0-english_translation": "Coffee, please.",
+            "phrases-0-usage_note": "Friendly request.",
+            "phrases-0-position": "1",
+            "phrases-1-cebuano_text": "Init o bugnaw?",
+            "phrases-1-english_translation": "Hot or cold?",
+            "phrases-1-usage_note": "Common server question.",
+            "phrases-1-position": "2",
+        }
+        data.update(overrides)
+        return data
+
+
+class LessonHardeningValidationTests(CoreHardeningBaseTestCase):
+    def test_admin_create_lesson_with_phrases_valid(self):
+        self.client.force_login(self.admin_user)
+        response = self.client.post(
+            reverse("core:admin_lesson_create"),
+            data=self._lesson_post_data(),
+        )
+
+        self.assertRedirects(response, reverse("core:admin_lesson_list"))
+        created = Lesson.objects.get(title="Coffee Shop Chat")
+        self.assertEqual(created.created_by, self.admin_user)
+        self.assertEqual(created.phrases.count(), 2)
+        msgs = [m.message for m in get_messages(response.wsgi_request)]
+        self.assertIn("Lesson created successfully.", msgs)
+
+    def test_admin_create_lesson_incomplete_checkpoint_rejected(self):
+        self.client.force_login(self.admin_user)
+        response = self.client.post(
+            reverse("core:admin_lesson_create"),
+            data=self._lesson_post_data(
+                title="Broken Checkpoint Lesson",
+                checkpoint_option_b="",
+                checkpoint_correct_answer="",
+            ),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Lesson.objects.filter(title="Broken Checkpoint Lesson").exists())
+        self.assertContains(
+            response, "Complete all checkpoint fields or leave them blank."
+        )
+
+    def test_admin_create_lesson_duplicate_checkpoint_options_rejected(self):
+        self.client.force_login(self.admin_user)
+        response = self.client.post(
+            reverse("core:admin_lesson_create"),
+            data=self._lesson_post_data(
+                title="Duplicate Options Lesson",
+                checkpoint_option_a="Kape, palihog.",
+                checkpoint_option_b="kape, palihog.",
+            ),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Lesson.objects.filter(title="Duplicate Options Lesson").exists())
+        self.assertContains(
+            response, "Checkpoint option B must be different from option A."
+        )
+
+    def test_admin_create_lesson_invalid_estimated_minutes_rejected(self):
+        self.client.force_login(self.admin_user)
+        response = self.client.post(
+            reverse("core:admin_lesson_create"),
+            data=self._lesson_post_data(
+                title="Zero Minute Lesson",
+                estimated_minutes=0,
+            ),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Lesson.objects.filter(title="Zero Minute Lesson").exists())
+        self.assertContains(
+            response, "Estimated duration must be between 1 and 180 minutes."
+        )
+
+    def test_admin_create_lesson_duplicate_phrases_in_formset_rejected(self):
+        self.client.force_login(self.admin_user)
+        response = self.client.post(
+            reverse("core:admin_lesson_create"),
+            data=self._lesson_post_data(
+                title="Duplicate Phrase Lesson",
+                **{
+                    "phrases-0-cebuano_text": "Salamat kaayo!",
+                    "phrases-1-cebuano_text": "salamat kaayo!",
+                },
+            ),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Lesson.objects.filter(title="Duplicate Phrase Lesson").exists())
+        self.assertContains(
+            response, "Duplicate phrase in this lesson. Each Cebuano phrase must be unique."
+        )
+
+    def test_admin_create_lesson_invalid_audio_rejected(self):
+        self.client.force_login(self.admin_user)
+        empty_audio = SimpleUploadedFile("empty.mp3", b"", content_type="audio/mpeg")
+        response_empty = self.client.post(
+            reverse("core:admin_lesson_create"),
+            data=self._lesson_post_data(title="Empty Audio Lesson", audio=empty_audio),
+        )
+        self.assertEqual(response_empty.status_code, 200)
+        self.assertFalse(Lesson.objects.filter(title="Empty Audio Lesson").exists())
+
+        bad_ext = SimpleUploadedFile("notes.txt", b"not audio", content_type="text/plain")
+        response_ext = self.client.post(
+            reverse("core:admin_lesson_create"),
+            data=self._lesson_post_data(title="Bad Ext Lesson", audio=bad_ext),
+        )
+        self.assertEqual(response_ext.status_code, 200)
+        self.assertFalse(Lesson.objects.filter(title="Bad Ext Lesson").exists())
+        self.assertContains(response_ext, "Unsupported audio format")
+
+    def test_learner_checkpoint_correct_completes_lesson(self):
+        self.client.force_login(self.learner_a)
+        response = self.client.post(
+            reverse("core:submit_lesson_checkpoint", args=[self.published_lesson.slug]),
+            data={"selected_answer": "A"},
+        )
+
+        self.assertRedirects(
+            response, reverse("core:lesson_detail", args=[self.published_lesson.slug])
+        )
+        attempt = LessonAttempt.objects.get(
+            user=self.learner_a, lesson=self.published_lesson
+        )
+        self.assertTrue(attempt.is_correct)
+        self.assertEqual(attempt.score, 100)
+        progress = LessonProgress.objects.get(
+            user=self.learner_a, lesson=self.published_lesson
+        )
+        self.assertIsNotNone(progress.completed_at)
+
+    def test_learner_checkpoint_wrong_and_invalid_answer_do_not_complete_lesson(self):
+        self.client.force_login(self.learner_a)
+
+        invalid_resp = self.client.post(
+            reverse("core:submit_lesson_checkpoint", args=[self.published_lesson.slug]),
+            data={"selected_answer": "C"},
+        )
+        self.assertRedirects(
+            invalid_resp, reverse("core:lesson_detail", args=[self.published_lesson.slug])
+        )
+        self.assertEqual(
+            LessonAttempt.objects.filter(
+                user=self.learner_a, lesson=self.published_lesson
+            ).count(),
+            0,
+        )
+
+        wrong_resp = self.client.post(
+            reverse("core:submit_lesson_checkpoint", args=[self.published_lesson.slug]),
+            data={"selected_answer": "B"},
+        )
+        self.assertRedirects(
+            wrong_resp, reverse("core:lesson_detail", args=[self.published_lesson.slug])
+        )
+        attempt = LessonAttempt.objects.get(
+            user=self.learner_a, lesson=self.published_lesson
+        )
+        self.assertFalse(attempt.is_correct)
+        self.assertEqual(attempt.score, 0)
+        self.assertFalse(
+            LessonProgress.objects.filter(
+                user=self.learner_a, lesson=self.published_lesson
+            ).exists()
+        )
+
+    def test_learner_cannot_bypass_checkpoint_via_complete_endpoint(self):
+        self.client.force_login(self.learner_a)
+        response = self.client.post(
+            reverse("core:complete_lesson", args=[self.published_lesson.slug])
+        )
+
+        self.assertRedirects(
+            response, reverse("core:lesson_detail", args=[self.published_lesson.slug])
+        )
+        self.assertFalse(
+            LessonProgress.objects.filter(
+                user=self.learner_a, lesson=self.published_lesson
+            ).exists()
+        )
+        msgs = [m.message for m in get_messages(response.wsgi_request)]
+        self.assertIn("Complete the lesson checkpoint to finish this lesson.", msgs)
+
+    def test_learner_record_phrase_practice_valid(self):
+        self.client.force_login(self.learner_a)
+        url = reverse(
+            "core:record_phrase_practice",
+            args=[self.published_lesson.slug, self.published_phrase.pk],
+        )
+        response = self.client.post(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {"practiced_count": 1, "phrase_count": 1, "progress_percent": 100},
+        )
+        self.client.post(url)
+        record = PhrasePractice.objects.get(
+            user=self.learner_a, phrase=self.published_phrase
+        )
+        self.assertEqual(record.practice_count, 2)
+
+
+class LessonAccessControlAndOwnershipTests(CoreHardeningBaseTestCase):
+    def test_core_feature_views_require_login(self):
+        protected_get_urls = [
+            reverse("core:dashboard_redirect"),
+            reverse("core:learner_dashboard"),
+            reverse("core:admin_dashboard"),
+            reverse("core:lesson_list"),
+            reverse("core:lesson_detail", args=[self.published_lesson.slug]),
+            reverse("core:phrasebook"),
+            reverse("core:phrase_requests"),
+            reverse("core:phrase_request_create"),
+            reverse("core:admin_lesson_list"),
+            reverse("core:admin_lesson_create"),
+            reverse("core:admin_lesson_update", args=[self.published_lesson.slug]),
+            reverse("core:admin_phrase_list"),
+            reverse("core:admin_phrase_categories"),
+            reverse("core:admin_phrase_requests"),
+            reverse("accounts:profile"),
+        ]
+        login_url = reverse("accounts:login")
+        for url in protected_get_urls:
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 302)
+                self.assertTrue(response["Location"].startswith(login_url))
+
+        post_urls = [
+            reverse("core:submit_lesson_checkpoint", args=[self.published_lesson.slug]),
+            reverse("core:complete_lesson", args=[self.published_lesson.slug]),
+            reverse(
+                "core:record_phrase_practice",
+                args=[self.published_lesson.slug, self.published_phrase.pk],
+            ),
+            reverse("core:admin_lesson_delete", args=[self.published_lesson.slug]),
+        ]
+        for url in post_urls:
+            with self.subTest(post_url=url):
+                response = self.client.post(url)
+                self.assertEqual(response.status_code, 302)
+                self.assertTrue(response["Location"].startswith(login_url))
+
+    def test_learner_blocked_from_admin_lesson_crud(self):
+        self.client.force_login(self.learner_a)
+        admin_urls = [
+            reverse("core:admin_dashboard"),
+            reverse("core:admin_lesson_list"),
+            reverse("core:admin_lesson_create"),
+            reverse("core:admin_lesson_update", args=[self.published_lesson.slug]),
+            reverse("core:admin_phrase_list"),
+            reverse("core:admin_phrase_categories"),
+            reverse("core:admin_phrase_requests"),
+        ]
+        for url in admin_urls:
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 403)
+
+        delete_resp = self.client.post(
+            reverse("core:admin_lesson_delete", args=[self.published_lesson.slug])
+        )
+        self.assertEqual(delete_resp.status_code, 403)
+        self.assertTrue(Lesson.objects.filter(pk=self.published_lesson.pk).exists())
+
+    def test_admin_blocked_from_learner_lesson_and_phrasebook_views(self):
+        self.client.force_login(self.admin_user)
+        learner_urls = [
+            reverse("core:learner_dashboard"),
+            reverse("core:lesson_list"),
+            reverse("core:lesson_detail", args=[self.published_lesson.slug]),
+            reverse("core:phrasebook"),
+            reverse("core:phrase_requests"),
+        ]
+        for url in learner_urls:
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_learner_cannot_view_other_users_lesson_progress_or_attempts(self):
+        self.client.force_login(self.learner_a)
+        self.client.post(
+            reverse(
+                "core:record_phrase_practice",
+                args=[self.published_lesson.slug, self.published_phrase.pk],
+            )
+        )
+        self.client.post(
+            reverse("core:submit_lesson_checkpoint", args=[self.published_lesson.slug]),
+            data={"selected_answer": "A"},
+        )
+
+        self.client.force_login(self.learner_b)
+        detail_resp = self.client.get(
+            reverse("core:lesson_detail", args=[self.published_lesson.slug])
+        )
+        self.assertEqual(detail_resp.status_code, 200)
+        self.assertIsNone(detail_resp.context["progress"])
+        self.assertIsNone(detail_resp.context["last_attempt"])
+        self.assertEqual(detail_resp.context["practiced_count"], 0)
+        self.assertNotContains(detail_resp, "Lesson complete")
+
+        dashboard_resp = self.client.get(reverse("core:learner_dashboard"))
+        self.assertEqual(dashboard_resp.status_code, 200)
+        self.assertEqual(dashboard_resp.context["completed_lesson_count"], 0)
+
+    def test_learner_cannot_access_other_users_phrase_request_by_id(self):
+        learner_a_req = PhraseRequest.objects.create(
+            submitted_by=self.learner_a,
+            requested_phrase="Asa ang sakayan?",
+            english_translation="Where is the terminal?",
+            situation="Commuting",
+        )
+
+        self.client.force_login(self.learner_b)
+        review_url = reverse(
+            "core:admin_phrase_request_review", args=[learner_a_req.pk]
+        )
+        self.assertEqual(self.client.get(review_url).status_code, 403)
+        self.assertEqual(
+            self.client.post(review_url, data={"decision": "REJECTED"}).status_code,
+            403,
+        )
+
+        list_resp = self.client.get(reverse("core:phrase_requests"))
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertNotContains(list_resp, "Asa ang sakayan?")
+
+        learner_a_req.refresh_from_db()
+        self.assertEqual(learner_a_req.status, PhraseRequest.Status.PENDING)
+
+    def test_learner_cannot_practice_phrase_from_other_lesson_by_id(self):
+        self.client.force_login(self.learner_a)
+        tampered_url = reverse(
+            "core:record_phrase_practice",
+            args=[self.published_lesson.slug, self.draft_phrase.pk],
+        )
+        response = self.client.post(tampered_url)
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(
+            PhrasePractice.objects.filter(
+                user=self.learner_a, phrase=self.draft_phrase
+            ).exists()
+        )
+
+    def test_profile_rejects_invalid_contact_and_ignores_tampered_role_or_user(self):
+        Profile.objects.get_or_create(
+            user=self.learner_a, defaults={"location": "Cebu City"}
+        )
+        self.client.force_login(self.learner_b)
+
+        invalid_resp = self.client.post(
+            reverse("accounts:profile"),
+            data={
+                "full_name": "Ben Cruz",
+                "email": self.learner_b.email,
+                "contact_number": "not-a-phone!!!",
+                "location": "Mandaue",
+                "learning_goal": "15 min daily",
+                "role": User.Role.ADMIN,
+                "user": str(self.learner_a.pk),
+            },
+        )
+        self.assertEqual(invalid_resp.status_code, 200)
+        self.assertContains(
+            invalid_resp, "Enter a valid contact number with 7 to 15 digits."
+        )
+
+        valid_resp = self.client.post(
+            reverse("accounts:profile"),
+            data={
+                "full_name": "Ben Cruz",
+                "email": self.learner_b.email,
+                "contact_number": "+63 917 555 0101",
+                "location": "Mandaue City",
+                "learning_goal": "15 min daily",
+                "role": User.Role.ADMIN,
+                "user": str(self.learner_a.pk),
+            },
+        )
+        self.assertRedirects(valid_resp, reverse("accounts:profile"))
+        self.learner_b.refresh_from_db()
+        self.learner_a.refresh_from_db()
+        self.assertEqual(self.learner_b.role, User.Role.LEARNER)
+        self.assertEqual(self.learner_a.profile.location, "Cebu City")
+
+
+class ErrorHandlingAndIntegrityTests(CoreHardeningBaseTestCase):
+    def test_invalid_urls_and_draft_lessons_return_404(self):
+        self.client.force_login(self.learner_a)
+        self.assertEqual(
+            self.client.get(
+                reverse("core:lesson_detail", args=["does-not-exist"])
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("core:lesson_detail", args=[self.draft_lesson.slug])
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(reverse("core:lesson_list") + "?category=unknown").status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(reverse("core:phrasebook") + "?category=unknown").status_code,
+            404,
+        )
+
+        self.client.force_login(self.admin_user)
+        self.assertEqual(
+            self.client.get(
+                reverse("core:admin_lesson_update", args=["no-such-lesson"])
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("core:admin_phrase_update", args=[999999])
+            ).status_code,
+            404,
+        )
+
+    def test_delete_and_state_change_actions_reject_get_with_405(self):
+        self.client.force_login(self.learner_a)
+        for url in [
+            reverse("core:submit_lesson_checkpoint", args=[self.published_lesson.slug]),
+            reverse("core:complete_lesson", args=[self.published_lesson.slug]),
+            reverse(
+                "core:record_phrase_practice",
+                args=[self.published_lesson.slug, self.published_phrase.pk],
+            ),
+            reverse("accounts:logout"),
+        ]:
+            with self.subTest(learner_get=url):
+                self.assertEqual(self.client.get(url).status_code, 405)
+
+        self.client.force_login(self.admin_user)
+        for url in [
+            reverse("core:admin_lesson_delete", args=[self.published_lesson.slug]),
+            reverse("core:admin_phrase_delete", args=[self.existing_phrase.pk]),
+            reverse("core:admin_phrase_category_delete", args=[self.phrase_category.pk]),
+        ]:
+            with self.subTest(admin_get=url):
+                self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertTrue(Lesson.objects.filter(pk=self.published_lesson.pk).exists())
+
+    @override_settings(
+        DEBUG=False,
+        ALLOWED_HOSTS=["testserver", "localhost", "127.0.0.1"],
+        SECURE_SSL_REDIRECT=False,
+        STORAGES=TEST_STORAGES,
+    )
+    def test_custom_404_403_and_500_pages_render_without_debug_traceback(self):
+        resp_404 = self.client.get("/this-route-does-not-exist/")
+        self.assertEqual(resp_404.status_code, 404)
+        self.assertTemplateUsed(resp_404, "404.html")
+        self.assertContains(resp_404, "Error 404", status_code=404)
+        self.assertNotContains(resp_404, "Traceback", status_code=404)
+
+        self.client.force_login(self.learner_a)
+        resp_403 = self.client.get(reverse("core:admin_lesson_list"))
+        self.assertEqual(resp_403.status_code, 403)
+        self.assertTemplateUsed(resp_403, "403.html")
+        self.assertContains(resp_403, "Error 403", status_code=403)
+        self.assertNotContains(resp_403, "Traceback", status_code=403)
+
+        rendered_500 = render_to_string("500.html", {})
+        self.assertIn("Error 500", rendered_500)
+        self.assertIn("Something went wrong on our end.", rendered_500)
+
+    def test_phrase_category_slug_collision_and_protected_delete(self):
+        self.client.force_login(self.admin_user)
+
+        collision_resp = self.client.post(
+            reverse("core:admin_phrase_category_create"),
+            data={"name": "Commuting!", "description": "Duplicate slug test"},
+        )
+        self.assertEqual(collision_resp.status_code, 200)
+        self.assertContains(
+            collision_resp, "conflicting URL name already exists"
+        )
+
+        delete_resp = self.client.post(
+            reverse("core:admin_phrase_category_delete", args=[self.phrase_category.pk])
+        )
+        self.assertRedirects(delete_resp, reverse("core:admin_phrase_categories"))
+        self.assertTrue(PhraseCategory.objects.filter(pk=self.phrase_category.pk).exists())
+        msgs = [m.message for m in get_messages(delete_resp.wsgi_request)]
+        self.assertIn(
+            "This category still has phrases. Move or delete them first.", msgs
+        )
+
+    def test_duplicate_pending_phrase_request_blocked_and_review_atomic(self):
+        self.client.force_login(self.learner_a)
+        first_resp = self.client.post(
+            reverse("core:phrase_request_create"),
+            data={
+                "requested_phrase": "Pila ang plete?",
+                "english_translation": "How much is the fare?",
+                "requested_category": self.phrase_category.pk,
+                "situation": "Riding a bus",
+            },
+        )
+        self.assertRedirects(first_resp, reverse("core:phrase_requests"))
+
+        dup_resp = self.client.post(
+            reverse("core:phrase_request_create"),
+            data={
+                "requested_phrase": "pila ang plete?",
+                "english_translation": "How much is the fare?",
+                "requested_category": self.phrase_category.pk,
+                "situation": "Riding a bus",
+            },
+        )
+        self.assertEqual(dup_resp.status_code, 200)
+        self.assertContains(
+            dup_resp, "You already have a pending request for this phrase."
+        )
+
+        phrase_req = PhraseRequest.objects.get(
+            submitted_by=self.learner_a, requested_phrase="Pila ang plete?"
+        )
+        self.client.force_login(self.admin_user)
+        review_resp = self.client.post(
+            reverse("core:admin_phrase_request_review", args=[phrase_req.pk]),
+            data={
+                "decision": "APPROVED",
+                "category": self.phrase_category.pk,
+                "english_translation": "How much is the fare?",
+                "admin_note": "Added to Commuting.",
+            },
+        )
+        self.assertRedirects(review_resp, reverse("core:admin_phrase_requests"))
+        phrase_req.refresh_from_db()
+        self.assertEqual(phrase_req.status, PhraseRequest.Status.APPROVED)
+        self.assertIsNotNone(phrase_req.created_phrase)
+
+        second_review = self.client.get(
+            reverse("core:admin_phrase_request_review", args=[phrase_req.pk])
+        )
+        self.assertRedirects(second_review, reverse("core:admin_phrase_requests"))
+
+    def test_admin_delete_lesson_removes_lesson_and_templates_include_confirm(self):
+        self.client.force_login(self.admin_user)
+        list_resp = self.client.get(reverse("core:admin_lesson_list"))
+        self.assertContains(list_resp, "data-confirm=")
+        self.assertContains(
+            self.client.get(reverse("core:admin_phrase_list")), "data-confirm="
+        )
+        self.assertContains(
+            self.client.get(reverse("core:admin_phrase_categories")), "data-confirm="
+        )
+
+        delete_resp = self.client.post(
+            reverse("core:admin_lesson_delete", args=[self.draft_lesson.slug])
+        )
+        self.assertRedirects(delete_resp, reverse("core:admin_lesson_list"))
+        self.assertFalse(Lesson.objects.filter(pk=self.draft_lesson.pk).exists())
+        self.assertFalse(LessonPhrase.objects.filter(pk=self.draft_phrase.pk).exists())
+
+
+class StandardFeaturesTests(CoreHardeningBaseTestCase):
+    def test_registration_login_logout_dashboard_and_profile_flow(self):
+        reg_resp = self.client.post(
+            reverse("accounts:register"),
+            data={
+                "username": "new.learner",
+                "full_name": "Juan Dela Cruz",
+                "email": "new.learner@bisdakbasics.local",
+                "password1": "StrongPass123!",
+                "password2": "StrongPass123!",
+            },
+        )
+        self.assertRedirects(reg_resp, reverse("accounts:login"))
+        created_user = User.objects.get(username="new.learner")
+        self.assertEqual(created_user.role, User.Role.LEARNER)
+
+        admin_login_reject = self.client.post(
+            reverse("accounts:admin_login"),
+            data={"username": "new.learner", "password": "StrongPass123!"},
+        )
+        self.assertEqual(admin_login_reject.status_code, 200)
+        self.assertContains(
+            admin_login_reject, "This sign-in is for administrator accounts."
+        )
+
+        login_resp = self.client.post(
+            reverse("accounts:login"),
+            data={"username": "new.learner@bisdakbasics.local", "password": "StrongPass123!"},
+        )
+        self.assertRedirects(
+            login_resp,
+            reverse("core:dashboard_redirect"),
+            fetch_redirect_response=False,
+        )
+
+        dash_redirect = self.client.get(reverse("core:dashboard_redirect"))
+        self.assertRedirects(dash_redirect, reverse("core:learner_dashboard"))
+
+        profile_resp = self.client.get(reverse("accounts:profile"))
+        self.assertEqual(profile_resp.status_code, 200)
+        self.assertContains(profile_resp, "new.learner")
+
+        logout_resp = self.client.post(reverse("accounts:logout"))
+        self.assertRedirects(logout_resp, reverse("core:home"))
+        self.assertEqual(
+            self.client.get(reverse("accounts:profile")).status_code, 302
+        )

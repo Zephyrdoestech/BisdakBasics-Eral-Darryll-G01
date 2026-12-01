@@ -5,7 +5,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView
 from django.db import IntegrityError, transaction
 from django.shortcuts import redirect, render
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_POST, require_http_methods
 
 from core.models import LessonAttempt, LessonProgress, PhrasePractice
 from .forms import (
@@ -17,6 +17,7 @@ from .forms import (
 from .models import Profile
 
 
+@require_http_methods(["GET", "POST"])
 def register(request):
     if request.user.is_authenticated:
         return redirect("core:dashboard_redirect")
@@ -73,6 +74,7 @@ def account_logout(request):
 
 
 @login_required
+@require_http_methods(["GET", "POST"])
 def profile(request):
     profile_record, _ = Profile.objects.get_or_create(user=request.user)
     form = ProfileForm(request.POST or None, user=request.user, profile=profile_record)

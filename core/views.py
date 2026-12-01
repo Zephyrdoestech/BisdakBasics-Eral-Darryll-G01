@@ -11,7 +11,7 @@ from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_POST, require_http_methods, require_safe
 
 from accounts.models import Profile, User
 from .forms import (
@@ -36,11 +36,13 @@ from .models import (
 )
 
 
+@require_safe
 def home(request):
     return render(request, "core/home.html")
 
 
 @login_required
+@require_safe
 def dashboard_redirect(request):
     if request.user.role == User.Role.ADMIN:
         return redirect("core:admin_dashboard")
@@ -104,9 +106,9 @@ def _delete_audio_files(storage, names):
 
 
 @login_required
+@require_safe
 def learner_dashboard(request):
-    if request.user.role != User.Role.LEARNER:
-        raise PermissionDenied
+    _require_role(request, User.Role.LEARNER)
 
     today = timezone.localdate()
     published_lessons = list(
@@ -313,9 +315,9 @@ def learner_dashboard(request):
 
 
 @login_required
+@require_safe
 def admin_dashboard(request):
-    if request.user.role != User.Role.ADMIN:
-        raise PermissionDenied
+    _require_role(request, User.Role.ADMIN)
     learner_count = User.objects.filter(role=User.Role.LEARNER).count()
     lesson_completion_count = LessonProgress.objects.filter(
         completed_at__isnull=False
@@ -342,6 +344,7 @@ def _require_role(request, role):
 
 
 @login_required
+@require_safe
 def lesson_list(request):
     _require_role(request, User.Role.LEARNER)
     category = None
@@ -358,7 +361,8 @@ def lesson_list(request):
         )
         lessons = (
             Lesson.objects.filter(is_published=True, category=category)
-            .only("id", "title", "slug", "situation", "summary", "position")
+            .select_related("category")
+            .only("id", "title", "slug", "situation", "summary", "position", "category__name")
             .order_by("position", "title")
         )
         categories = []
@@ -410,6 +414,7 @@ def lesson_list(request):
 
 
 @login_required
+@require_safe
 def lesson_detail(request, slug):
     _require_role(request, User.Role.LEARNER)
     lesson = get_object_or_404(
@@ -509,9 +514,10 @@ def record_phrase_practice(request, slug, phrase_id):
     )
     if not updated:
         try:
-            PhrasePractice.objects.create(
-                user=request.user, phrase=phrase, practice_count=1
-            )
+            with transaction.atomic():
+                PhrasePractice.objects.create(
+                    user=request.user, phrase=phrase, practice_count=1
+                )
         except IntegrityError:
             PhrasePractice.objects.filter(
                 user=request.user, phrase=phrase
@@ -594,16 +600,18 @@ def complete_lesson(request, slug):
     if lesson.checkpoint_question:
         messages.error(request, "Complete the lesson checkpoint to finish this lesson.")
     else:
-        LessonProgress.objects.update_or_create(
-            user=request.user,
-            lesson=lesson,
-            defaults={"completed_at": timezone.now()},
-        )
+        with transaction.atomic():
+            LessonProgress.objects.update_or_create(
+                user=request.user,
+                lesson=lesson,
+                defaults={"completed_at": timezone.now()},
+            )
         messages.success(request, "Lesson completed. Nice work!")
     return redirect("core:lesson_detail", slug=lesson.slug)
 
 
 @login_required
+@require_safe
 def phrasebook(request):
     _require_role(request, User.Role.LEARNER)
     search_form = PhraseSearchForm(request.GET or None)
@@ -668,6 +676,7 @@ def phrasebook(request):
 
 
 @login_required
+@require_http_methods(["GET", "POST"])
 def phrase_request_create(request):
     _require_role(request, User.Role.LEARNER)
     form = PhraseRequestForm(request.POST or None, user=request.user)
@@ -692,11 +701,12 @@ def phrase_request_create(request):
 
 
 @login_required
+@require_safe
 def phrase_requests(request):
     _require_role(request, User.Role.LEARNER)
     requests = (
         PhraseRequest.objects.filter(submitted_by=request.user)
-        .select_related("created_phrase")
+        .select_related("created_phrase", "requested_category")
         .only(
             "id",
             "requested_phrase",
@@ -705,12 +715,14 @@ def phrase_requests(request):
             "admin_note",
             "created_at",
             "created_phrase__english_translation",
+            "requested_category__name",
         )
     )
     return render(request, "core/phrase_requests.html", {"phrase_requests": requests})
 
 
 @login_required
+@require_safe
 def admin_phrase_list(request):
     _require_role(request, User.Role.ADMIN)
     phrases = Phrase.objects.select_related("category").only(
@@ -725,6 +737,7 @@ def admin_phrase_list(request):
 
 
 @login_required
+@require_http_methods(["GET", "POST"])
 def admin_phrase_create(request):
     _require_role(request, User.Role.ADMIN)
     form = PhraseForm(request.POST or None, request.FILES or None)
@@ -749,15 +762,22 @@ def admin_phrase_create(request):
 
 
 @login_required
+@require_http_methods(["GET", "POST"])
 def admin_phrase_update(request, phrase_id):
     _require_role(request, User.Role.ADMIN)
     phrase = get_object_or_404(Phrase, pk=phrase_id)
     old_audio = phrase.audio.name
+    storage = phrase.audio.storage
     form = PhraseForm(request.POST or None, request.FILES or None, instance=phrase)
     if request.method == "POST":
         if form.is_valid():
             try:
-                updated = form.save()
+                with transaction.atomic():
+                    updated = form.save()
+                    if old_audio and updated.audio.name != old_audio:
+                        transaction.on_commit(
+                            lambda: _delete_audio_files(storage, [old_audio])
+                        )
             except IntegrityError:
                 form.add_error(
                     "cebuano_text",
@@ -765,8 +785,6 @@ def admin_phrase_update(request, phrase_id):
                 )
                 messages.error(request, "Please fix the highlighted errors before saving.")
             else:
-                if old_audio and updated.audio.name != old_audio:
-                    _delete_audio_files(phrase.audio.storage, [old_audio])
                 messages.success(request, "Phrase updated successfully.")
                 return redirect("core:admin_phrase_list")
         else:
@@ -785,13 +803,16 @@ def admin_phrase_delete(request, phrase_id):
     phrase = get_object_or_404(Phrase, pk=phrase_id)
     old_audio = phrase.audio.name
     storage = phrase.audio.storage
-    phrase.delete()
-    _delete_audio_files(storage, [old_audio])
+    with transaction.atomic():
+        phrase.delete()
+        if old_audio:
+            transaction.on_commit(lambda: _delete_audio_files(storage, [old_audio]))
     messages.success(request, "Phrase deleted successfully.")
     return redirect("core:admin_phrase_list")
 
 
 @login_required
+@require_safe
 def admin_phrase_category_list(request):
     _require_role(request, User.Role.ADMIN)
     categories = PhraseCategory.objects.annotate(phrase_count=Count("phrases"))
@@ -803,6 +824,7 @@ def admin_phrase_category_list(request):
 
 
 @login_required
+@require_http_methods(["GET", "POST"])
 def admin_phrase_category_create(request):
     _require_role(request, User.Role.ADMIN)
     form = PhraseCategoryForm(request.POST or None)
@@ -826,6 +848,7 @@ def admin_phrase_category_create(request):
 
 
 @login_required
+@require_http_methods(["GET", "POST"])
 def admin_phrase_category_update(request, category_id):
     _require_role(request, User.Role.ADMIN)
     category = get_object_or_404(PhraseCategory, pk=category_id)
@@ -864,6 +887,7 @@ def admin_phrase_category_delete(request, category_id):
 
 
 @login_required
+@require_safe
 def admin_phrase_requests(request):
     _require_role(request, User.Role.ADMIN)
     status = request.GET.get("status", PhraseRequest.Status.PENDING)
@@ -871,7 +895,7 @@ def admin_phrase_requests(request):
         status = PhraseRequest.Status.PENDING
     requests = (
         PhraseRequest.objects.filter(status=status)
-        .select_related("submitted_by")
+        .select_related("submitted_by", "requested_category")
         .only(
             "id",
             "requested_phrase",
@@ -880,6 +904,7 @@ def admin_phrase_requests(request):
             "created_at",
             "status",
             "submitted_by__username",
+            "requested_category__name",
         )
     )
     return render(
@@ -890,6 +915,7 @@ def admin_phrase_requests(request):
 
 
 @login_required
+@require_http_methods(["GET", "POST"])
 def admin_phrase_request_review(request, request_id):
     _require_role(request, User.Role.ADMIN)
     phrase_request = get_object_or_404(
@@ -910,21 +936,29 @@ def admin_phrase_request_review(request, request_id):
         if form.is_valid():
             try:
                 with transaction.atomic():
+                    locked_request = PhraseRequest.objects.select_for_update().get(
+                        pk=phrase_request.pk
+                    )
+                    if locked_request.status != PhraseRequest.Status.PENDING:
+                        messages.info(
+                            request, "This phrase request has already been reviewed."
+                        )
+                        return redirect("core:admin_phrase_requests")
                     decision = form.cleaned_data["decision"]
                     if decision == PhraseRequest.Status.APPROVED:
                         phrase = Phrase.objects.create(
                             category=form.cleaned_data["category"],
-                            cebuano_text=phrase_request.requested_phrase,
+                            cebuano_text=locked_request.requested_phrase,
                             english_translation=form.cleaned_data["english_translation"],
-                            situation=phrase_request.situation,
+                            situation=locked_request.situation,
                             created_by=request.user,
                         )
-                        phrase_request.created_phrase = phrase
-                    phrase_request.status = decision
-                    phrase_request.admin_note = form.cleaned_data["admin_note"]
-                    phrase_request.reviewed_by = request.user
-                    phrase_request.reviewed_at = timezone.now()
-                    phrase_request.save()
+                        locked_request.created_phrase = phrase
+                    locked_request.status = decision
+                    locked_request.admin_note = form.cleaned_data["admin_note"]
+                    locked_request.reviewed_by = request.user
+                    locked_request.reviewed_at = timezone.now()
+                    locked_request.save()
             except IntegrityError:
                 form.add_error(
                     "category",
@@ -944,6 +978,7 @@ def admin_phrase_request_review(request, request_id):
 
 
 @login_required
+@require_safe
 def admin_lesson_list(request):
     _require_role(request, User.Role.ADMIN)
     lessons = Lesson.objects.select_related("category").only(
@@ -959,6 +994,7 @@ def admin_lesson_list(request):
 
 
 @login_required
+@require_http_methods(["GET", "POST"])
 def admin_lesson_create(request):
     _require_role(request, User.Role.ADMIN)
     lesson = Lesson(created_by=request.user)
@@ -991,10 +1027,12 @@ def admin_lesson_create(request):
 
 
 @login_required
+@require_http_methods(["GET", "POST"])
 def admin_lesson_update(request, slug):
     _require_role(request, User.Role.ADMIN)
     lesson = get_object_or_404(Lesson, slug=slug)
     old_audio = lesson.audio.name
+    storage = lesson.audio.storage
     form = LessonForm(request.POST or None, request.FILES or None, instance=lesson)
     phrase_formset = LessonPhraseFormSet(
         request.POST or None,
@@ -1018,14 +1056,17 @@ def admin_lesson_update(request, slug):
                 with transaction.atomic():
                     updated = form.save()
                     phrase_formset.save()
+                    audio_to_delete = list(phrase_audio_to_delete)
+                    if old_audio and updated.audio.name != old_audio:
+                        audio_to_delete.append(old_audio)
+                    if audio_to_delete:
+                        transaction.on_commit(
+                            lambda: _delete_audio_files(storage, audio_to_delete)
+                        )
             except IntegrityError:
                 form.add_error(None, "Could not update this lesson due to a conflicting record.")
                 messages.error(request, "Please fix the highlighted errors before saving the lesson.")
             else:
-                audio_to_delete = list(phrase_audio_to_delete)
-                if old_audio and updated.audio.name != old_audio:
-                    audio_to_delete.append(old_audio)
-                _delete_audio_files(lesson.audio.storage, audio_to_delete)
                 messages.success(request, "Lesson updated successfully.")
                 return redirect("core:admin_lesson_list")
         else:
@@ -1053,7 +1094,11 @@ def admin_lesson_delete(request, slug):
     if lesson.audio:
         audio_to_delete.append(lesson.audio.name)
     storage = lesson.audio.storage
-    lesson.delete()
-    _delete_audio_files(storage, audio_to_delete)
+    with transaction.atomic():
+        lesson.delete()
+        if audio_to_delete:
+            transaction.on_commit(
+                lambda: _delete_audio_files(storage, audio_to_delete)
+            )
     messages.success(request, "Lesson deleted successfully.")
     return redirect("core:admin_lesson_list")

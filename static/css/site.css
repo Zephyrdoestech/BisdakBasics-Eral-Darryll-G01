@@ -820,7 +820,18 @@ a.learner-node:hover { transform: translateY(-1px); }
 .simple-field { display: grid; gap: 7px; }
 .simple-field label { font-weight: 750; }
 .simple-field input, .simple-field select, .simple-field textarea { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; }
+.simple-field--error input, .simple-field--error select, .simple-field--error textarea { border-color: #df7167; }
+.simple-form__errors { padding: 12px 16px; color: #8b2e25; background: #fff0eb; border: 1px solid #f2c2bc; border-radius: 12px; font-size: .92rem; }
+.simple-form__errors .errorlist { margin: 0; padding: 0; list-style: none; }
 .field-error { margin: 0; color: #a83128; }
+.error-page { min-height: 100vh; background: linear-gradient(135deg, #f4fbf7 0%, #e8f8f1 100%); }
+.error-shell { min-height: 100vh; display: grid; place-items: center; padding: 32px 20px; }
+.error-card { width: min(100%, 560px); padding: clamp(28px, 4vw, 44px); text-align: center; background: #fff; border: 1px solid var(--line); border-radius: 28px; box-shadow: var(--shadow); }
+.error-card__art { margin: 0 auto 14px; width: 110px; height: auto; object-fit: contain; }
+.error-card__code { margin-bottom: 10px; }
+.error-card h1 { margin: 0 0 12px; color: var(--ink); font-size: clamp(1.75rem, 3.2vw, 2.35rem); font-weight: 900; letter-spacing: -.04em; line-height: 1.15; }
+.error-card__copy { margin: 0 auto; max-width: 440px; color: var(--muted); }
+.error-card__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 26px; }
 .simple-card { margin-top: 14px; }
 .simple-card h2 { margin-top: 0; }
 .inline-form { display: inline; margin-left: 12px; }

@@ -41,6 +41,14 @@ document.querySelectorAll("[data-auto-dismiss]").forEach((message) => {
   scheduleDismissal();
 });
 
+document.addEventListener("submit", (event) => {
+  const form = event.target.closest("form[data-confirm]");
+  if (!form) return;
+  if (!window.confirm(form.dataset.confirm)) {
+    event.preventDefault();
+  }
+});
+
 function dismissMessage(message) {
   if (!message || message.classList.contains("message--dismissed")) return;
   window.clearTimeout(autoDismissTimers.get(message));

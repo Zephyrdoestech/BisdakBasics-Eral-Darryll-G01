@@ -5,7 +5,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView
 from django.db import IntegrityError, transaction
 from django.shortcuts import redirect, render
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_POST, require_http_methods
 
 from core.models import LessonAttempt, LessonProgress, PhrasePractice
 from .forms import (
@@ -17,20 +17,24 @@ from .forms import (
 from .models import Profile
 
 
+@require_http_methods(["GET", "POST"])
 def register(request):
     if request.user.is_authenticated:
         return redirect("core:dashboard_redirect")
 
     form = RegistrationForm(request.POST or None)
-    if request.method == "POST" and form.is_valid():
-        try:
-            with transaction.atomic():
-                form.save()
-        except IntegrityError:
-            form.add_error(None, "That username or email is already registered. Please try another.")
-            return render(request, "accounts/register.html", {"form": form})
-        messages.success(request, "Your account was created. Please log in to continue.")
-        return redirect("accounts:login")
+    if request.method == "POST":
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    form.save()
+            except IntegrityError:
+                form.add_error(None, "That username or email is already registered. Please try another.")
+                messages.error(request, "Please fix the highlighted errors below.")
+                return render(request, "accounts/register.html", {"form": form})
+            messages.success(request, "Your account was created. Please log in to continue.")
+            return redirect("accounts:login")
+        messages.error(request, "Please fix the highlighted errors below.")
 
     return render(request, "accounts/register.html", {"form": form})
 
@@ -42,6 +46,10 @@ class RememberMeLoginMixin:
             self.request.session.set_expiry(settings.SESSION_COOKIE_AGE)
         else:
             self.request.session.set_expiry(0)
+        messages.success(
+            self.request,
+            f"Welcome back, {self.request.user.first_name or self.request.user.username}!",
+        )
         return response
 
 
@@ -66,19 +74,24 @@ def account_logout(request):
 
 
 @login_required
+@require_http_methods(["GET", "POST"])
 def profile(request):
     profile_record, _ = Profile.objects.get_or_create(user=request.user)
     form = ProfileForm(request.POST or None, user=request.user, profile=profile_record)
 
-    if request.method == "POST" and form.is_valid():
-        try:
-            with transaction.atomic():
-                form.save()
-        except IntegrityError:
-            form.add_error("email", "This email address is already in use.")
+    if request.method == "POST":
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    form.save()
+            except IntegrityError:
+                form.add_error("email", "This email address is already in use.")
+                messages.error(request, "Please fix the highlighted errors before saving your profile.")
+            else:
+                messages.success(request, "Your profile was saved successfully.")
+                return redirect("accounts:profile")
         else:
-            messages.success(request, "Your profile was saved successfully.")
-            return redirect("accounts:profile")
+            messages.error(request, "Please fix the highlighted errors before saving your profile.")
 
     completed_lessons_qs = LessonProgress.objects.filter(
         user=request.user,

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Something went wrong | Bisdak Basics</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      color: #123f43;
+      background: #f6fbf8;
+      line-height: 1.55;
+    }
+    .error-card {
+      width: min(100%, 540px);
+      padding: 40px 36px;
+      text-align: center;
+      background: #ffffff;
+      border: 1px solid #d7e9e2;
+      border-radius: 28px;
+      box-shadow: 0 12px 30px rgb(18 63 67 / 8%);
+    }
+    .eyebrow {
+      margin: 0;
+      color: #04675f;
+      font-size: 0.82rem;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+    h1 {
+      margin: 14px 0 12px;
+      font-size: clamp(1.75rem, 3.5vw, 2.3rem);
+      font-weight: 900;
+      letter-spacing: -0.04em;
+      line-height: 1.15;
+    }
+    p {
+      margin: 0 auto;
+      max-width: 420px;
+      color: #627a7b;
+    }
+    .actions {
+      margin-top: 26px;
+      display: flex;
+      justify-content: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    a {
+      display: inline-flex;
+      min-height: 48px;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 22px;
+      border-radius: 14px;
+      font-weight: 800;
+      text-decoration: none;
+      color: #ffffff;
+      background: #078779;
+      box-shadow: 0 4px 0 #04675f;
+    }
+    a:hover { background: #087d72; }
+  </style>
+</head>
+<body>
+  <main class="error-card">
+    <p class="eyebrow">Error 500 · Server error</p>
+    <h1>Something went wrong on our end.</h1>
+    <p>We ran into an unexpected problem while handling your request. Please try again in a moment or return to the homepage.</p>
+    <div class="actions">
+      <a href="/">Return to Bisdak Basics</a>
+    </div>
+  </main>
+</body>
+</html>

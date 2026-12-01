@@ -1,1 +1,23 @@
-{% extends "base.html" %}{% block title %}{{ heading }} | Bisdak Basics{% endblock %}{% block body_class %}lessons-page{% endblock %}{% block content %}<main class="simple-content" id="main-content"><a href="{% url 'core:admin_phrase_categories' %}">? Categories</a><h1>{{ heading }}</h1><form method="post" class="simple-form">{% csrf_token %}{% for field in form %}<div class="simple-field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% for error in field.errors %}<p class="field-error">{{ error }}</p>{% endfor %}</div>{% endfor %}<button class="lessons-button lessons-button--primary">Save category</button></form></main>{% endblock %}
+{% extends "base.html" %}
+{% block title %}{{ heading }} | Bisdak Basics{% endblock %}
+{% block body_class %}lessons-page{% endblock %}
+{% block content %}
+<main class="simple-content" id="main-content">
+  <a href="{% url 'core:admin_phrase_categories' %}">← Categories</a>
+  <h1>{{ heading }}</h1>
+  <form method="post" class="simple-form" novalidate>
+    {% csrf_token %}
+    {% if form.non_field_errors %}
+      <div class="simple-form__errors" role="alert">{{ form.non_field_errors }}</div>
+    {% endif %}
+    {% for field in form %}
+      <div class="simple-field{% if field.errors %} simple-field--error{% endif %}">
+        <label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <span aria-hidden="true">*</span>{% endif %}</label>
+        {{ field }}
+        {% for error in field.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+      </div>
+    {% endfor %}
+    <button class="lessons-button lessons-button--primary" type="submit">Save category</button>
+  </form>
+</main>
+{% endblock %}

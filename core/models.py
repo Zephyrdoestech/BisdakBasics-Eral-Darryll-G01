@@ -1,9 +1,27 @@
 from django.conf import settings
-from django.core.validators import FileExtensionValidator
+from django.core.exceptions import ValidationError
+from django.core.validators import FileExtensionValidator, MaxValueValidator, MinValueValidator
 from django.db import models
+from django.db.models import F, Q
+from django.db.models.functions import Lower
 from django.utils.text import slugify
 
 from .storage import audio_storage
+
+
+def _unique_slug(model_cls, value, instance_pk, fallback):
+    base_slug = slugify(value) or fallback
+    existing_slugs = set(
+        model_cls.objects.exclude(pk=instance_pk)
+        .filter(slug__startswith=base_slug)
+        .values_list("slug", flat=True)
+    )
+    candidate = base_slug
+    suffix = 2
+    while candidate in existing_slugs:
+        candidate = f"{base_slug}-{suffix}"
+        suffix += 1
+    return candidate
 
 
 class LessonCategory(models.Model):
@@ -14,10 +32,16 @@ class LessonCategory(models.Model):
     class Meta:
         ordering = ["name"]
         verbose_name_plural = "lesson categories"
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"),
+                name="core_lessoncategory_name_ci_unique",
+            ),
+        ]
 
     def save(self, *args, **kwargs):
         if not self.slug:
-            self.slug = slugify(self.name)
+            self.slug = _unique_slug(LessonCategory, self.name, self.pk, "category")
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -41,7 +65,10 @@ class Lesson(models.Model):
     difficulty = models.CharField(
         max_length=12, choices=Difficulty.choices, default=Difficulty.BEGINNER
     )
-    estimated_minutes = models.PositiveSmallIntegerField(default=10)
+    estimated_minutes = models.PositiveSmallIntegerField(
+        default=10,
+        validators=[MinValueValidator(1), MaxValueValidator(180)],
+    )
     checkpoint_question = models.CharField(max_length=300, blank=True)
     checkpoint_option_a = models.CharField(max_length=160, blank=True)
     checkpoint_option_b = models.CharField(max_length=160, blank=True)
@@ -71,6 +98,12 @@ class Lesson(models.Model):
 
     class Meta:
         ordering = ["category__name", "position", "title"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(estimated_minutes__gte=1, estimated_minutes__lte=180),
+                name="core_lesson_estimated_minutes_range",
+            ),
+        ]
         indexes = [
             models.Index(
                 fields=["is_published", "category", "position"],
@@ -82,20 +115,34 @@ class Lesson(models.Model):
             ),
         ]
 
+    def clean(self):
+        super().clean()
+        checkpoint_values = {
+            "checkpoint_question": (self.checkpoint_question or "").strip(),
+            "checkpoint_option_a": (self.checkpoint_option_a or "").strip(),
+            "checkpoint_option_b": (self.checkpoint_option_b or "").strip(),
+            "checkpoint_correct_answer": (self.checkpoint_correct_answer or "").strip(),
+        }
+        if any(checkpoint_values.values()):
+            errors = {}
+            for field_name, value in checkpoint_values.items():
+                if not value:
+                    errors[field_name] = "Complete all checkpoint fields or leave them blank."
+            if (
+                checkpoint_values["checkpoint_option_a"]
+                and checkpoint_values["checkpoint_option_b"]
+                and checkpoint_values["checkpoint_option_a"].casefold()
+                == checkpoint_values["checkpoint_option_b"].casefold()
+            ):
+                errors["checkpoint_option_b"] = (
+                    "Checkpoint option B must be different from option A."
+                )
+            if errors:
+                raise ValidationError(errors)
+
     def save(self, *args, **kwargs):
         if not self.slug:
-            base_slug = slugify(self.title) or "lesson"
-            existing_slugs = set(
-                Lesson.objects.exclude(pk=self.pk)
-                .filter(slug__startswith=base_slug)
-                .values_list("slug", flat=True)
-            )
-            candidate = base_slug
-            suffix = 2
-            while candidate in existing_slugs:
-                candidate = f"{base_slug}-{suffix}"
-                suffix += 1
-            self.slug = candidate
+            self.slug = _unique_slug(Lesson, self.title, self.pk, "lesson")
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -117,6 +164,13 @@ class LessonPhrase(models.Model):
 
     class Meta:
         ordering = ["position", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                F("lesson"),
+                Lower("cebuano_text"),
+                name="core_lessonphrase_unique_per_lesson",
+            ),
+        ]
         indexes = [
             models.Index(
                 fields=["lesson", "position", "id"],
@@ -155,12 +209,18 @@ class PhrasePractice(models.Model):
     phrase = models.ForeignKey(
         LessonPhrase, on_delete=models.CASCADE, related_name="practice_records"
     )
-    practice_count = models.PositiveIntegerField(default=1)
+    practice_count = models.PositiveIntegerField(
+        default=1, validators=[MinValueValidator(1)]
+    )
     last_practiced_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=("user", "phrase"), name="core_unique_phrase_practice")
+            models.UniqueConstraint(fields=("user", "phrase"), name="core_unique_phrase_practice"),
+            models.CheckConstraint(
+                condition=Q(practice_count__gte=1),
+                name="core_phrasepractice_count_gte_1",
+            ),
         ]
 
 
@@ -175,11 +235,19 @@ class LessonAttempt(models.Model):
     lesson = models.ForeignKey(Lesson, on_delete=models.CASCADE, related_name="attempts")
     selected_answer = models.CharField(max_length=1, choices=Choice.choices)
     is_correct = models.BooleanField(default=False)
-    score = models.PositiveSmallIntegerField(default=0)
+    score = models.PositiveSmallIntegerField(
+        default=0, validators=[MaxValueValidator(100)]
+    )
     attempted_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["-attempted_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(score__lte=100),
+                name="core_lessonattempt_score_lte_100",
+            ),
+        ]
         indexes = [
             models.Index(
                 fields=["user", "lesson", "-attempted_at"],
@@ -200,10 +268,16 @@ class PhraseCategory(models.Model):
     class Meta:
         ordering = ["name"]
         verbose_name_plural = "phrase categories"
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"),
+                name="core_phrasecategory_name_ci_unique",
+            ),
+        ]
 
     def save(self, *args, **kwargs):
         if not self.slug:
-            self.slug = slugify(self.name)
+            self.slug = _unique_slug(PhraseCategory, self.name, self.pk, "category")
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -235,6 +309,13 @@ class Phrase(models.Model):
 
     class Meta:
         ordering = ["category__name", "cebuano_text"]
+        constraints = [
+            models.UniqueConstraint(
+                F("category"),
+                Lower("cebuano_text"),
+                name="core_phrase_unique_per_category",
+            ),
+        ]
         indexes = [
             models.Index(
                 fields=["is_published", "category"],
@@ -290,6 +371,14 @@ class PhraseRequest(models.Model):
 
     class Meta:
         ordering = ["status", "-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                F("submitted_by"),
+                Lower("requested_phrase"),
+                condition=Q(status="PENDING"),
+                name="core_unique_pending_phrase_request",
+            ),
+        ]
         indexes = [
             models.Index(
                 fields=["status", "-created_at"],

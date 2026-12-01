@@ -34,6 +34,7 @@
   </aside>
 
   <main class="lessons-main lesson-detail-main" id="main-content">
+    <a class="lessons-back" href="{% url 'core:lesson_list' %}">← Back to Learning Path</a>
     <p class="lessons-eyebrow">Lessons / {{ lesson.category.name }}</p>
     <h1>{{ lesson.title }}</h1>
     <p class="lessons-intro">Lesson {{ lesson.position|add:1 }} · {{ lesson.situation }} · {{ lesson.get_difficulty_display }} · {{ lesson.estimated_minutes }} minutes</p>
@@ -51,6 +52,43 @@
       <div class="lesson-progress-track" role="progressbar" aria-label="Lesson phrase practice" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ practice_percent }}">
         <span id="practice-progress" style="width: {{ practice_percent }}%"></span>
       </div>
+
+      <nav class="lesson-stepper" aria-label="Lesson step tiles">
+        {% for phrase in phrases %}
+          {% if phrase.is_unlocked %}
+            <a
+              class="lesson-step-tile lesson-step-tile--{{ phrase.state }}{% if current_phrase and phrase.pk == current_phrase.pk %} is-active{% endif %}"
+              href="?phrase={{ phrase.pk }}"
+              data-step-phrase-id="{{ phrase.pk }}"
+              title="Phrase {{ phrase.display_position }}: {{ phrase.cebuano_text }}"
+              {% if current_phrase and phrase.pk == current_phrase.pk %}aria-current="step"{% endif %}
+            >
+              <span>{% if phrase.is_practiced %}✓{% else %}{{ phrase.display_position }}{% endif %}</span>
+            </a>
+          {% else %}
+            <button
+              type="button"
+              class="lesson-step-tile lesson-step-tile--locked"
+              data-step-phrase-id="{{ phrase.pk }}"
+              data-locked-step
+              aria-disabled="true"
+              title="Practice phrase {{ phrase.display_position|add:-1 }} first"
+            >
+              <span>{{ phrase.display_position }}</span>
+            </button>
+          {% endif %}
+          <span class="lesson-step-line{% if phrase.is_practiced %} is-done{% endif %}" aria-hidden="true"></span>
+        {% endfor %}
+        {% if lesson.checkpoint_question %}
+          <a
+            class="lesson-step-tile lesson-step-tile--checkpoint {% if progress.completed_at %}lesson-step-tile--completed{% elif all_phrases_practiced %}lesson-step-tile--current{% else %}lesson-step-tile--locked{% endif %}"
+            href="#lesson-checkpoint"
+            title="Lesson checkpoint"
+          >
+            <span>{% if progress.completed_at %}✓{% else %}★{% endif %}</span>
+          </a>
+        {% endif %}
+      </nav>
     {% elif progress.completed_at %}
       <p class="lesson-complete-badge lesson-complete-badge--standalone">✓ Lesson complete</p>
     {% endif %}
@@ -68,18 +106,36 @@
             <audio id="current-native-audio" data-native-reference preload="none" src="{{ lesson.audio.url }}"></audio>
             <button class="lesson-audio-button" type="button" data-play-audio="current-native-audio">▶ <span>Listen to native speaker</span></button>
           {% else %}
-            <p class="lesson-audio-unavailable">Native-speaker audio will be added soon.</p>
+            <button class="lesson-audio-button" type="button" data-speak-phrase="{{ current_phrase.cebuano_text }}">▶ <span>Hear pronunciation preview</span></button>
+            <p class="lesson-audio-unavailable">Studio native-speaker audio is coming soon — using browser voice preview.</p>
           {% endif %}
           <p class="lesson-current-card__hint">{% if current_phrase.usage_note %}{{ current_phrase.usage_note }}{% else %}Listen first, then try saying it naturally.{% endif %}</p>
           <p class="lesson-current-card__context">Use this phrase in {{ lesson.situation|lower }}.</p>
-          {% if next_phrase %}
+          <div class="lesson-phrase-actions">
+            <button
+              type="button"
+              class="lesson-record-button"
+              data-mark-practiced
+              data-practice-url="{% url 'core:record_phrase_practice' lesson.slug current_phrase.pk %}"
+              {% if next_phrase %}data-next-phrase-url="?phrase={{ next_phrase.pk }}"{% else %}data-checkpoint-anchor="#lesson-checkpoint"{% endif %}
+            >
+              {% if next_phrase %}Mark practiced &amp; next phrase →{% elif lesson.checkpoint_question %}Mark practiced &amp; go to checkpoint →{% else %}Mark phrase practiced ✓{% endif %}
+            </button>
+          </div>
+          {% if next_phrase and current_phrase.is_practiced %}
             <a class="lessons-back" style="margin-top: 14px; margin-bottom: 0;" href="?phrase={{ next_phrase.pk }}">Next phrase: {{ next_phrase.cebuano_text }} →</a>
           {% endif %}
         {% else %}
           <p class="lesson-phrase-label">Lesson content</p>
           <h2 id="current-phrase-heading">{{ lesson.cebuano_text }}</h2>
           <p class="lesson-current-card__translation">{{ lesson.english_translation }}</p>
-          {% if lesson.audio %}<audio id="current-native-audio" data-native-reference preload="none" src="{{ lesson.audio.url }}"></audio><button class="lesson-audio-button" type="button" data-play-audio="current-native-audio">▶ <span>Listen to native speaker</span></button>{% else %}<p class="lesson-audio-unavailable">Native-speaker audio will be added soon.</p>{% endif %}
+          {% if lesson.audio %}
+            <audio id="current-native-audio" data-native-reference preload="none" src="{{ lesson.audio.url }}"></audio>
+            <button class="lesson-audio-button" type="button" data-play-audio="current-native-audio">▶ <span>Listen to native speaker</span></button>
+          {% else %}
+            <button class="lesson-audio-button" type="button" data-speak-phrase="{{ lesson.cebuano_text }}">▶ <span>Hear pronunciation preview</span></button>
+            <p class="lesson-audio-unavailable">Studio native-speaker audio is coming soon — using browser voice preview.</p>
+          {% endif %}
           {% if lesson.notes %}<p class="lesson-current-card__hint">{{ lesson.notes }}</p>{% endif %}
         {% endif %}
         <p class="lesson-audio-status" data-audio-status aria-live="polite"></p>
@@ -104,13 +160,23 @@
         <h2 id="keep-close-heading">Keep these close</h2>
         {% for phrase in phrases %}
           {% if phrase.pk != current_phrase.pk %}
-            <div class="lesson-phrase-row">
-              <p class="lesson-phrase-row__cebuano"><a href="?phrase={{ phrase.pk }}" style="text-decoration: none;">{% if phrase.is_practiced %}✓ {% endif %}{{ phrase.cebuano_text }}</a></p>
+            <div class="lesson-phrase-row{% if not phrase.is_unlocked %} is-locked{% endif %}">
+              <p class="lesson-phrase-row__cebuano">
+                {% if phrase.is_unlocked %}
+                  <a href="?phrase={{ phrase.pk }}" style="text-decoration: none;">{% if phrase.is_practiced %}✓ {% endif %}{{ phrase.cebuano_text }}</a>
+                {% else %}
+                  <span>🔒 {{ phrase.cebuano_text }}</span>
+                {% endif %}
+              </p>
               <p class="lesson-phrase-row__english">{{ phrase.english_translation }}</p>
-              {% if phrase.audio %}
+              {% if phrase.is_unlocked and phrase.audio %}
                 <audio id="phrase-audio-{{ phrase.pk }}" data-native-reference preload="none" src="{{ phrase.audio.url }}"></audio>
                 <button class="lesson-phrase-listen" type="button" data-play-audio="phrase-audio-{{ phrase.pk }}">▶ <span>Listen</span></button>
-              {% else %}<a class="lesson-phrase-listen" href="?phrase={{ phrase.pk }}" style="text-decoration: none; justify-content: center;">Practice →</a>{% endif %}
+              {% elif phrase.is_unlocked %}
+                <a class="lesson-phrase-listen" href="?phrase={{ phrase.pk }}" style="text-decoration: none; justify-content: center;">Practice →</a>
+              {% else %}
+                <span class="lesson-phrase-no-audio">Locked</span>
+              {% endif %}
             </div>
           {% endif %}
         {% endfor %}
@@ -118,7 +184,7 @@
     {% endif %}
 
     {% if lesson.checkpoint_question %}
-      <form class="lesson-checkpoint" method="post" action="{% url 'core:submit_lesson_checkpoint' lesson.slug %}">
+      <form id="lesson-checkpoint" class="lesson-checkpoint" method="post" action="{% url 'core:submit_lesson_checkpoint' lesson.slug %}">
         {% csrf_token %}
         <h2>A quick little practice</h2>
         <fieldset>
@@ -132,14 +198,21 @@
         <button class="lesson-record-button" type="submit">Check your answer <span aria-hidden="true">→</span></button>
       </form>
     {% elif not progress.completed_at %}
-      <form method="post" action="{% url 'core:complete_lesson' lesson.slug %}" class="lesson-complete-form">{% csrf_token %}<button class="lesson-record-button" type="submit">Mark lesson complete <span aria-hidden="true">→</span></button></form>
+      <form id="lesson-checkpoint" method="post" action="{% url 'core:complete_lesson' lesson.slug %}" class="lesson-complete-form">{% csrf_token %}<button class="lesson-record-button" type="submit">Mark lesson complete <span aria-hidden="true">→</span></button></form>
     {% endif %}
+
     {% if progress.completed_at %}
-      <div class="dashboard-shortcuts" style="margin-top: 20px;">
-        <a href="{% url 'core:learner_dashboard' %}">← Back to Dashboard</a>
-        {% if next_lesson %}
-          <a href="{% url 'core:lesson_detail' next_lesson.slug %}">Next lesson: {{ next_lesson.title }} <span aria-hidden="true">→</span></a>
-        {% endif %}
+      <div class="lesson-next-banner">
+        <div>
+          <p class="eyebrow">Tile completed · +20 XP</p>
+          <h2>{% if next_lesson %}Up next on your trail: {{ next_lesson.title }}{% else %}You finished the Cebuano trail!{% endif %}</h2>
+        </div>
+        <div class="lesson-next-banner__actions">
+          <a class="lessons-button lessons-button--outline" href="{% url 'core:lesson_list' %}">Back to Learning Path</a>
+          {% if next_lesson %}
+            <a class="lessons-button lessons-button--primary" href="{% url 'core:lesson_detail' next_lesson.slug %}">Next lesson: {{ next_lesson.title }} <span aria-hidden="true">→</span></a>
+          {% endif %}
+        </div>
       </div>
     {% endif %}
   </main>

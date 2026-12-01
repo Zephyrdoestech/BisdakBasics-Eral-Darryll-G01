@@ -35,39 +35,50 @@
 
   <main class="lessons-main" id="main-content">
     {% if category_filter %}
-      <a class="lessons-back" href="{% url 'core:lesson_list' %}">← All lesson situations</a>
+      <a class="lessons-back" href="{% url 'core:lesson_list' %}">← Back to Learning Path</a>
       <p class="lessons-eyebrow">Everyday situation</p>
       <h1>{{ category_filter.name }}</h1>
       {% if category_filter.description %}<p class="lessons-intro">{{ category_filter.description }}</p>{% endif %}
       <div class="lessons-list">
         {% for lesson in lessons %}
-          <article class="lessons-list-card">
-            <div><p class="lessons-list-card__label">{{ lesson.situation }}</p><h2>{{ lesson.title }}</h2><p>{{ lesson.summary }}</p></div>
-            <a class="lessons-button lessons-button--primary" href="{% url 'core:lesson_detail' lesson.slug %}">Open lesson <span aria-hidden="true">→</span></a>
+          <article class="lessons-list-card{% if not lesson.is_unlocked %} lessons-list-card--locked{% endif %}">
+            <div>
+              <p class="lessons-list-card__label">{{ lesson.situation }}</p>
+              <h2>{{ lesson.title }}</h2>
+              <p>{% if lesson.is_unlocked %}{{ lesson.summary }}{% else %}{{ lesson.unlock_message }}{% endif %}</p>
+            </div>
+            {% if lesson.is_completed %}
+              <a class="lessons-button lessons-button--outline" href="{% url 'core:lesson_detail' lesson.slug %}">Completed ✓ · Practice</a>
+            {% elif lesson.is_unlocked %}
+              <a class="lessons-button lessons-button--primary" href="{% url 'core:lesson_detail' lesson.slug %}">Start lesson <span aria-hidden="true">→</span></a>
+            {% else %}
+              <span class="lessons-button lessons-button--locked" aria-disabled="true">Locked</span>
+            {% endif %}
           </article>
-        {% empty %}<p class="lessons-empty">There are no published lessons in this situation yet.</p>{% endfor %}
+        {% empty %}
+          <p class="lessons-empty">There are no published lessons in this situation yet.</p>
+        {% endfor %}
       </div>
     {% else %}
-      <p class="lessons-eyebrow">Your everyday adventures</p>
+      <p class="lessons-eyebrow">Your learning path</p>
       <h1>Small lessons. Big little wins.</h1>
       {% if published_lesson_count %}
-        <p class="lessons-intro">{{ completed_lesson_count }} of {{ published_lesson_count }} lessons completed · Keep your conversation trail growing.</p>
+        <p class="lessons-intro">{{ completed_lesson_count }} of {{ published_lesson_count }} lessons completed · Press each tile in order from start to finish.</p>
         <div class="lessons-library-progress" role="progressbar" aria-label="Overall lesson completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ lesson_progress_percent }}"><span style="width: {{ lesson_progress_percent }}%"></span></div>
-      {% else %}<p class="lessons-intro">Explore {{ categories|length }} everyday situation{{ categories|length|pluralize }} and build your Cebuano one conversation at a time.</p>{% endif %}
+      {% else %}
+        <p class="lessons-intro">New situational lessons will appear here when they are published.</p>
+      {% endif %}
+
+      {% include "core/_learning_path.html" with path_id="learn" path_heading="Everyday Cebuano · Start to Finish" %}
 
       {% if categories %}
-        <div class="lessons-topic-grid">
+        <nav class="duopath-filters" aria-label="Filter by situation">
+          <a class="is-active" href="{% url 'core:lesson_list' %}">All situations</a>
           {% for category in categories %}
-            {% cycle "mint" "sunny" "blue" "soft" as card_color silent %}
-            <article class="lessons-topic-card lessons-topic-card--{{ card_color }}">
-              <p class="lessons-topic-card__eyebrow">{{ forloop.counter|stringformat:"02d" }} / SITUATION</p>
-              <h2>{{ category.name }}</h2>
-              <p class="lessons-topic-card__description">{{ category.display_description|default:"Explore practical Cebuano lessons for this situation." }}</p>
-              <p class="lessons-topic-card__meta">{{ category.published_count }} lesson{{ category.published_count|pluralize }} available</p>
-              <a class="lessons-button lessons-button--primary" href="?category={{ category.slug }}">Explore lessons <span aria-hidden="true">→</span></a>
-            </article>
+            <a href="?category={{ category.slug }}">{{ category.name }}</a>
           {% endfor %}
-        </div>
+        </nav>
+
         <aside class="lessons-tip">
           <span class="lessons-tip__art"><img src="{% static 'images/figma-bito-tip.svg' %}" alt="" width="132" height="102" loading="lazy" decoding="async"></span>
           <div class="lessons-tip__copy">
@@ -76,13 +87,9 @@
             <a class="lessons-button lessons-button--outline" href="{% url 'core:phrasebook' %}">Explore Phrasebook <span aria-hidden="true">→</span></a>
           </div>
         </aside>
-      {% else %}
-        <section class="lessons-empty-state">
-          <span class="lessons-tip__art"><img src="{% static 'images/figma-bito-tip.svg' %}" alt="" width="132" height="102" loading="lazy" decoding="async"></span>
-          <div><h2>Your first lesson is on its way.</h2><p>New situational lessons will appear here when they are published.</p></div>
-        </section>
       {% endif %}
     {% endif %}
   </main>
 </div>
 {% endblock %}
+{% block scripts %}<script src="{% static 'js/learn_path.js' %}" defer></script>{% endblock %}

@@ -65,6 +65,26 @@ python manage.py runserver
 
 Open <http://127.0.0.1:8000/>. Do not commit `.env`; it is ignored by Git. Use a different secret and database credentials for production.
 
+### Running automated tests
+
+Ensure your `.env` points `DATABASE_URL` to a PostgreSQL user with `CREATEDB` permission (so Django can create and destroy the temporary `test_bisdak_basics` database), activate the virtual environment, and run:
+
+```powershell
+python manage.py test
+```
+
+For detailed per-test output:
+
+```powershell
+python manage.py test -v 2
+```
+
+The test suite (`core/tests.py`) runs 33 automated tests covering:
+- Server-side form validation and business rules (checkpoint completeness, distinct options, duration bounds, audio validation, duplicate prevention).
+- Authentication and role-based access control (login required, learner vs. administrator role checks, blocked cross-user record access).
+- Error handling and data integrity (404 on invalid URLs/IDs, POST-only state changes returning 405 on GET, custom 403/404/500 templates, atomic transactions, `PROTECT` category deletion, delete confirmations).
+- Standard features (registration, username/email login, role-based dashboards, profile updates, and POST logout).
+
 ### Useful commands
 
 ```powershell

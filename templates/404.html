@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Page not found | Bisdak Basics{% endblock %}
+{% block body_class %}error-page{% endblock %}
+{% block content %}
+<main class="error-shell" id="main-content">
+  <section class="error-card" aria-labelledby="error-404-title">
+    <img class="error-card__art" src="{% static 'images/bito-flying-fish.png' %}" alt="Bito, the Bisdak Basics guide" width="110" height="95" decoding="async">
+    <p class="eyebrow error-card__code">Error 404 · Page not found</p>
+    <h1 id="error-404-title">We couldn’t find that page.</h1>
+    <p class="error-card__copy">The lesson, phrase, or link you opened does not exist or may have been moved. Let’s get you back on your learning trail.</p>
+    <div class="error-card__actions">
+      {% if request.user.is_authenticated %}
+        <a class="button button--primary" href="{% url 'core:dashboard_redirect' %}">Go to my dashboard</a>
+      {% else %}
+        <a class="button button--primary" href="{% url 'core:home' %}">Back to home</a>
+      {% endif %}
+      <a class="button button--outline" href="{% url 'core:home' %}">Visit homepage</a>
+    </div>
+  </section>
+</main>
+{% endblock %}

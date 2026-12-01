@@ -670,13 +670,24 @@ def phrasebook(request):
 @login_required
 def phrase_request_create(request):
     _require_role(request, User.Role.LEARNER)
-    form = PhraseRequestForm(request.POST or None)
-    if request.method == "POST" and form.is_valid():
-        phrase_request = form.save(commit=False)
-        phrase_request.submitted_by = request.user
-        phrase_request.save()
-        messages.success(request, "Your phrase request was sent to the administrator.")
-        return redirect("core:phrase_requests")
+    form = PhraseRequestForm(request.POST or None, user=request.user)
+    if request.method == "POST":
+        if form.is_valid():
+            phrase_request = form.save(commit=False)
+            phrase_request.submitted_by = request.user
+            try:
+                phrase_request.save()
+            except IntegrityError:
+                form.add_error(
+                    "requested_phrase",
+                    "You already have a pending request for this phrase.",
+                )
+                messages.error(request, "Please correct the highlighted errors below.")
+            else:
+                messages.success(request, "Your phrase request was sent to the administrator.")
+                return redirect("core:phrase_requests")
+        else:
+            messages.error(request, "Please correct the highlighted errors below.")
     return render(request, "core/phrase_request_form.html", {"form": form})
 
 
@@ -717,12 +728,23 @@ def admin_phrase_list(request):
 def admin_phrase_create(request):
     _require_role(request, User.Role.ADMIN)
     form = PhraseForm(request.POST or None, request.FILES or None)
-    if request.method == "POST" and form.is_valid():
-        phrase = form.save(commit=False)
-        phrase.created_by = request.user
-        phrase.save()
-        messages.success(request, "Phrase added to the phrasebook.")
-        return redirect("core:admin_phrase_list")
+    if request.method == "POST":
+        if form.is_valid():
+            phrase = form.save(commit=False)
+            phrase.created_by = request.user
+            try:
+                phrase.save()
+            except IntegrityError:
+                form.add_error(
+                    "cebuano_text",
+                    "This Cebuano phrase already exists in the selected category.",
+                )
+                messages.error(request, "Please fix the highlighted errors before saving.")
+            else:
+                messages.success(request, "Phrase added to the phrasebook.")
+                return redirect("core:admin_phrase_list")
+        else:
+            messages.error(request, "Please fix the highlighted errors before saving.")
     return render(request, "core/phrase_form.html", {"form": form, "heading": "Add phrase"})
 
 
@@ -732,12 +754,23 @@ def admin_phrase_update(request, phrase_id):
     phrase = get_object_or_404(Phrase, pk=phrase_id)
     old_audio = phrase.audio.name
     form = PhraseForm(request.POST or None, request.FILES or None, instance=phrase)
-    if request.method == "POST" and form.is_valid():
-        updated = form.save()
-        if old_audio and updated.audio.name != old_audio:
-            _delete_audio_files(phrase.audio.storage, [old_audio])
-        messages.success(request, "Phrase updated successfully.")
-        return redirect("core:admin_phrase_list")
+    if request.method == "POST":
+        if form.is_valid():
+            try:
+                updated = form.save()
+            except IntegrityError:
+                form.add_error(
+                    "cebuano_text",
+                    "This Cebuano phrase already exists in the selected category.",
+                )
+                messages.error(request, "Please fix the highlighted errors before saving.")
+            else:
+                if old_audio and updated.audio.name != old_audio:
+                    _delete_audio_files(phrase.audio.storage, [old_audio])
+                messages.success(request, "Phrase updated successfully.")
+                return redirect("core:admin_phrase_list")
+        else:
+            messages.error(request, "Please fix the highlighted errors before saving.")
     return render(
         request,
         "core/phrase_form.html",
@@ -773,10 +806,18 @@ def admin_phrase_category_list(request):
 def admin_phrase_category_create(request):
     _require_role(request, User.Role.ADMIN)
     form = PhraseCategoryForm(request.POST or None)
-    if request.method == "POST" and form.is_valid():
-        form.save()
-        messages.success(request, "Phrase category created successfully.")
-        return redirect("core:admin_phrase_categories")
+    if request.method == "POST":
+        if form.is_valid():
+            try:
+                form.save()
+            except IntegrityError:
+                form.add_error("name", "A phrase category with this name already exists.")
+                messages.error(request, "Please fix the highlighted errors before saving.")
+            else:
+                messages.success(request, "Phrase category created successfully.")
+                return redirect("core:admin_phrase_categories")
+        else:
+            messages.error(request, "Please fix the highlighted errors before saving.")
     return render(
         request,
         "core/phrase_category_form.html",
@@ -789,10 +830,18 @@ def admin_phrase_category_update(request, category_id):
     _require_role(request, User.Role.ADMIN)
     category = get_object_or_404(PhraseCategory, pk=category_id)
     form = PhraseCategoryForm(request.POST or None, instance=category)
-    if request.method == "POST" and form.is_valid():
-        form.save()
-        messages.success(request, "Phrase category updated successfully.")
-        return redirect("core:admin_phrase_categories")
+    if request.method == "POST":
+        if form.is_valid():
+            try:
+                form.save()
+            except IntegrityError:
+                form.add_error("name", "A phrase category with this name already exists.")
+                messages.error(request, "Please fix the highlighted errors before saving.")
+            else:
+                messages.success(request, "Phrase category updated successfully.")
+                return redirect("core:admin_phrase_categories")
+        else:
+            messages.error(request, "Please fix the highlighted errors before saving.")
     return render(
         request,
         "core/phrase_category_form.html",
@@ -851,30 +900,42 @@ def admin_phrase_request_review(request, request_id):
         return redirect("core:admin_phrase_requests")
     form = PhraseRequestReviewForm(
         request.POST or None,
+        phrase_request=phrase_request,
         initial={
             "category": phrase_request.requested_category_id,
             "english_translation": phrase_request.english_translation,
         },
     )
-    if request.method == "POST" and form.is_valid():
-        with transaction.atomic():
-            decision = form.cleaned_data["decision"]
-            if decision == PhraseRequest.Status.APPROVED:
-                phrase = Phrase.objects.create(
-                    category=form.cleaned_data["category"],
-                    cebuano_text=phrase_request.requested_phrase,
-                    english_translation=form.cleaned_data["english_translation"],
-                    situation=phrase_request.situation,
-                    created_by=request.user,
+    if request.method == "POST":
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    decision = form.cleaned_data["decision"]
+                    if decision == PhraseRequest.Status.APPROVED:
+                        phrase = Phrase.objects.create(
+                            category=form.cleaned_data["category"],
+                            cebuano_text=phrase_request.requested_phrase,
+                            english_translation=form.cleaned_data["english_translation"],
+                            situation=phrase_request.situation,
+                            created_by=request.user,
+                        )
+                        phrase_request.created_phrase = phrase
+                    phrase_request.status = decision
+                    phrase_request.admin_note = form.cleaned_data["admin_note"]
+                    phrase_request.reviewed_by = request.user
+                    phrase_request.reviewed_at = timezone.now()
+                    phrase_request.save()
+            except IntegrityError:
+                form.add_error(
+                    "category",
+                    "This Cebuano phrase already exists in the selected category.",
                 )
-                phrase_request.created_phrase = phrase
-            phrase_request.status = decision
-            phrase_request.admin_note = form.cleaned_data["admin_note"]
-            phrase_request.reviewed_by = request.user
-            phrase_request.reviewed_at = timezone.now()
-            phrase_request.save()
-        messages.success(request, "Phrase request reviewed successfully.")
-        return redirect("core:admin_phrase_requests")
+                messages.error(request, "Please fix the highlighted errors before saving.")
+            else:
+                messages.success(request, "Phrase request reviewed successfully.")
+                return redirect("core:admin_phrase_requests")
+        else:
+            messages.error(request, "Please fix the highlighted errors before saving.")
     return render(
         request,
         "core/admin_phrase_request_review.html",
@@ -905,15 +966,23 @@ def admin_lesson_create(request):
     phrase_formset = LessonPhraseFormSet(
         request.POST or None, request.FILES or None, instance=lesson, prefix="phrases"
     )
-    if request.method == "POST" and form.is_valid() and phrase_formset.is_valid():
-        with transaction.atomic():
-            saved_lesson = form.save(commit=False)
-            saved_lesson.created_by = request.user
-            saved_lesson.save()
-            phrase_formset.instance = saved_lesson
-            phrase_formset.save()
-        messages.success(request, "Lesson created successfully.")
-        return redirect("core:admin_lesson_list")
+    if request.method == "POST":
+        if form.is_valid() and phrase_formset.is_valid():
+            try:
+                with transaction.atomic():
+                    saved_lesson = form.save(commit=False)
+                    saved_lesson.created_by = request.user
+                    saved_lesson.save()
+                    phrase_formset.instance = saved_lesson
+                    phrase_formset.save()
+            except IntegrityError:
+                form.add_error(None, "Could not save this lesson due to a conflicting record.")
+                messages.error(request, "Please fix the highlighted errors before saving the lesson.")
+            else:
+                messages.success(request, "Lesson created successfully.")
+                return redirect("core:admin_lesson_list")
+        else:
+            messages.error(request, "Please fix the highlighted errors before saving the lesson.")
     return render(
         request,
         "core/lesson_form.html",
@@ -933,26 +1002,34 @@ def admin_lesson_update(request, slug):
         instance=lesson,
         prefix="phrases",
     )
-    if request.method == "POST" and form.is_valid() and phrase_formset.is_valid():
-        phrase_audio_to_delete = []
-        for phrase_form in phrase_formset.forms:
-            if not phrase_form.instance.pk or not phrase_form.cleaned_data:
-                continue
-            old_name = phrase_form.instance.audio.name
-            if old_name and (
-                phrase_form.cleaned_data.get("DELETE")
-                or "audio" in phrase_form.changed_data
-            ):
-                phrase_audio_to_delete.append(old_name)
-        with transaction.atomic():
-            updated = form.save()
-            phrase_formset.save()
-        audio_to_delete = list(phrase_audio_to_delete)
-        if old_audio and updated.audio.name != old_audio:
-            audio_to_delete.append(old_audio)
-        _delete_audio_files(lesson.audio.storage, audio_to_delete)
-        messages.success(request, "Lesson updated successfully.")
-        return redirect("core:admin_lesson_list")
+    if request.method == "POST":
+        if form.is_valid() and phrase_formset.is_valid():
+            phrase_audio_to_delete = []
+            for phrase_form in phrase_formset.forms:
+                if not phrase_form.instance.pk or not phrase_form.cleaned_data:
+                    continue
+                old_name = phrase_form.instance.audio.name
+                if old_name and (
+                    phrase_form.cleaned_data.get("DELETE")
+                    or "audio" in phrase_form.changed_data
+                ):
+                    phrase_audio_to_delete.append(old_name)
+            try:
+                with transaction.atomic():
+                    updated = form.save()
+                    phrase_formset.save()
+            except IntegrityError:
+                form.add_error(None, "Could not update this lesson due to a conflicting record.")
+                messages.error(request, "Please fix the highlighted errors before saving the lesson.")
+            else:
+                audio_to_delete = list(phrase_audio_to_delete)
+                if old_audio and updated.audio.name != old_audio:
+                    audio_to_delete.append(old_audio)
+                _delete_audio_files(lesson.audio.storage, audio_to_delete)
+                messages.success(request, "Lesson updated successfully.")
+                return redirect("core:admin_lesson_list")
+        else:
+            messages.error(request, "Please fix the highlighted errors before saving the lesson.")
     return render(
         request,
         "core/lesson_form.html",

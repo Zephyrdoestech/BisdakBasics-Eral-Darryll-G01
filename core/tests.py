@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, patch
 
 from django.contrib.messages import get_messages
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db.models import Q
+from django.db.models import F, Q
 from django.db.models.functions import Lower
 from django.template.loader import render_to_string
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -184,6 +184,7 @@ class CoreHardeningBaseTestCase(TestCase):
             last_name="Cruz",
             role=User.Role.LEARNER,
         )
+        Lesson.objects.filter(is_published=True).update(position=F("position") + 10)
         cls.lesson_category = LessonCategory.objects.create(
             name="Travel Essentials",
             description="Practical Cebuano for commuting and getting around.",
@@ -202,7 +203,7 @@ class CoreHardeningBaseTestCase(TestCase):
             checkpoint_option_a="Lugar lang!",
             checkpoint_option_b="Maayong buntag!",
             checkpoint_correct_answer="A",
-            position=10,
+            position=0,
             is_published=True,
             created_by=cls.admin_user,
         )
@@ -213,6 +214,13 @@ class CoreHardeningBaseTestCase(TestCase):
             usage_note="Pass your coins forward while saying this.",
             position=1,
         )
+        seeded_ordered = list(
+            Lesson.objects.filter(is_published=True)
+            .exclude(pk=cls.published_lesson.pk)
+            .order_by("position", "id")
+        )
+        cls.second_lesson = seeded_ordered[0]
+        cls.third_lesson = seeded_ordered[1]
         cls.draft_lesson = Lesson.objects.create(
             category=cls.lesson_category,
             title="Draft Taxi Dialogue",
@@ -465,7 +473,14 @@ class LessonHardeningValidationTests(CoreHardeningBaseTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             response.json(),
-            {"practiced_count": 1, "phrase_count": 1, "progress_percent": 100},
+            {
+                "practiced_count": 1,
+                "phrase_count": 1,
+                "progress_percent": 100,
+                "next_phrase_id": None,
+                "all_phrases_practiced": True,
+                "practiced_phrase_ids": [self.published_phrase.pk],
+            },
         )
         self.client.post(url)
         record = PhrasePractice.objects.get(
@@ -881,3 +896,153 @@ class StandardFeaturesTests(CoreHardeningBaseTestCase):
         self.assertEqual(
             self.client.get(reverse("accounts:profile")).status_code, 302
         )
+
+
+class SequentialLearningPathTests(CoreHardeningBaseTestCase):
+    def test_locked_lesson_blocks_direct_detail_checkpoint_complete_and_practice(self):
+        self.client.force_login(self.learner_a)
+
+        detail_resp = self.client.get(
+            reverse("core:lesson_detail", args=[self.second_lesson.slug])
+        )
+        self.assertRedirects(detail_resp, reverse("core:lesson_list"))
+        msgs = [m.message for m in get_messages(detail_resp.wsgi_request)]
+        self.assertTrue(
+            any("Complete" in msg and self.published_lesson.title in msg for msg in msgs)
+        )
+
+        checkpoint_resp = self.client.post(
+            reverse("core:submit_lesson_checkpoint", args=[self.second_lesson.slug]),
+            data={"selected_answer": self.second_lesson.checkpoint_correct_answer or "A"},
+        )
+        self.assertRedirects(checkpoint_resp, reverse("core:lesson_list"))
+        self.assertFalse(
+            LessonAttempt.objects.filter(
+                user=self.learner_a, lesson=self.second_lesson
+            ).exists()
+        )
+
+        complete_resp = self.client.post(
+            reverse("core:complete_lesson", args=[self.second_lesson.slug])
+        )
+        self.assertRedirects(complete_resp, reverse("core:lesson_list"))
+        self.assertFalse(
+            LessonProgress.objects.filter(
+                user=self.learner_a, lesson=self.second_lesson
+            ).exists()
+        )
+
+        second_phrase = self.second_lesson.phrases.order_by("position", "id").first()
+        self.assertIsNotNone(second_phrase)
+        practice_resp = self.client.post(
+            reverse(
+                "core:record_phrase_practice",
+                args=[self.second_lesson.slug, second_phrase.pk],
+            )
+        )
+        self.assertEqual(practice_resp.status_code, 403)
+        self.assertIn("error", practice_resp.json())
+        self.assertFalse(
+            PhrasePractice.objects.filter(
+                user=self.learner_a, phrase=second_phrase
+            ).exists()
+        )
+
+    def test_completing_lesson_unlocks_next_lesson_in_order(self):
+        self.client.force_login(self.learner_a)
+
+        # Complete Lesson #1
+        self.client.post(
+            reverse("core:submit_lesson_checkpoint", args=[self.published_lesson.slug]),
+            data={"selected_answer": "A"},
+        )
+
+        # Lesson #2 is now unlocked, while Lesson #3 remains locked
+        second_detail = self.client.get(
+            reverse("core:lesson_detail", args=[self.second_lesson.slug])
+        )
+        self.assertEqual(second_detail.status_code, 200)
+
+        third_detail = self.client.get(
+            reverse("core:lesson_detail", args=[self.third_lesson.slug])
+        )
+        self.assertRedirects(third_detail, reverse("core:lesson_list"))
+
+        # Active START tile moved to Lesson #2 on /lessons/ and /dashboard/learner/
+        learn_resp = self.client.get(reverse("core:lesson_list"))
+        self.assertEqual(learn_resp.context["current_lesson"], self.second_lesson)
+        self.assertContains(learn_resp, "duopath-tile--completed")
+        self.assertContains(learn_resp, "duopath-tile--current")
+
+        dash_resp = self.client.get(reverse("core:learner_dashboard"))
+        self.assertEqual(dash_resp.context["current_lesson"], self.second_lesson)
+        self.assertContains(dash_resp, "Continue Learning:")
+
+    def test_learning_path_renders_interactive_tiles_and_popovers_on_learn_and_dashboard(self):
+        self.client.force_login(self.learner_a)
+
+        for route in [reverse("core:lesson_list"), reverse("core:learner_dashboard")]:
+            with self.subTest(route=route):
+                resp = self.client.get(route)
+                self.assertEqual(resp.status_code, 200)
+                self.assertContains(resp, "data-path-tile")
+                self.assertContains(resp, "duopath-start-pill")
+                self.assertContains(resp, "duopath-tile--current")
+                self.assertContains(resp, "duopath-tile--locked")
+                self.assertContains(resp, "Milestone Chest")
+                self.assertContains(resp, "Cebuano Trail Trophy")
+                self.assertContains(resp, "learn_path.js")
+
+    def test_filtered_category_view_respects_sequential_lock_state(self):
+        self.client.force_login(self.learner_a)
+        resp = self.client.get(
+            reverse("core:lesson_list") + f"?category={self.second_lesson.category.slug}"
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "lessons-button--locked")
+        self.assertContains(resp, self.published_lesson.title)
+
+    def test_lesson_phrases_must_be_practiced_in_order(self):
+        self.client.force_login(self.learner_a)
+        # Complete Lesson #1 so Lesson #2 (which has 5 seeded phrases) is unlocked
+        self.client.post(
+            reverse("core:submit_lesson_checkpoint", args=[self.published_lesson.slug]),
+            data={"selected_answer": "A"},
+        )
+        phrases = list(self.second_lesson.phrases.order_by("position", "id"))
+        self.assertGreaterEqual(len(phrases), 2)
+        phrase_1, phrase_2 = phrases[0], phrases[1]
+
+        # Trying to practice Phrase #2 before Phrase #1 is rejected
+        out_of_order = self.client.post(
+            reverse(
+                "core:record_phrase_practice",
+                args=[self.second_lesson.slug, phrase_2.pk],
+            )
+        )
+        self.assertEqual(out_of_order.status_code, 400)
+        self.assertEqual(
+            out_of_order.json()["error"], "Practice the previous phrase first."
+        )
+
+        # Practicing Phrase #1 succeeds and points to Phrase #2
+        in_order = self.client.post(
+            reverse(
+                "core:record_phrase_practice",
+                args=[self.second_lesson.slug, phrase_1.pk],
+            )
+        )
+        self.assertEqual(in_order.status_code, 200)
+        self.assertEqual(in_order.json()["next_phrase_id"], phrase_2.pk)
+        self.assertFalse(in_order.json()["all_phrases_practiced"])
+
+        # Now Phrase #2 is unlocked and succeeds
+        second_ok = self.client.post(
+            reverse(
+                "core:record_phrase_practice",
+                args=[self.second_lesson.slug, phrase_2.pk],
+            )
+        )
+        self.assertEqual(second_ok.status_code, 200)
+        self.assertEqual(second_ok.json()["practiced_count"], 2)
+

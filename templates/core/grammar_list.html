@@ -6,7 +6,7 @@
 {% block learner_content %}
 <p class="lessons-eyebrow">Everyday patterns</p>
 <h1>Grammar exercises</h1>
-<p class="lessons-intro">Turn Cebuano sentence patterns into practical, everyday practice. {{ solved_count }} of {{ total_count }} solved (+10 XP each).</p>
+<p class="lessons-intro">Turn Cebuano sentence patterns into practical, everyday practice. <span data-grammar-solved-count>{{ solved_count }}</span> of <span data-grammar-total-count>{{ total_count }}</span> solved (+10 XP each).</p>
 
 <nav class="phrase-categories" aria-label="Filter grammar by category">
   <a class="{% if not selected_category %}is-active{% endif %}" href="{% url 'core:grammar_list' %}{% if selected_type %}?type={{ selected_type }}{% endif %}">All topics</a>

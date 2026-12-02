@@ -1670,3 +1670,18 @@ class AuditFixAndQueryOptimizationTests(CoreHardeningBaseTestCase):
         self.client.force_login(self.learner_a)
         take_resp = self.client.get(reverse("core:quiz_take", args=[quiz.slug]))
         self.assertContains(take_resp, 'aria-valuenow="50"')
+
+
+class ProductionSettingsTests(SimpleTestCase):
+    def test_security_headers_and_csrf_trusted_origins_configured(self):
+        from django.conf import settings
+
+        self.assertTrue(settings.SECURE_CONTENT_TYPE_NOSNIFF)
+        self.assertEqual(settings.X_FRAME_OPTIONS, "DENY")
+        self.assertTrue(settings.SESSION_COOKIE_HTTPONLY)
+        self.assertIsInstance(settings.CSRF_TRUSTED_ORIGINS, list)
+        if settings.RENDER_EXTERNAL_HOSTNAME:
+            self.assertIn(
+                f"https://{settings.RENDER_EXTERNAL_HOSTNAME}",
+                settings.CSRF_TRUSTED_ORIGINS,
+            )

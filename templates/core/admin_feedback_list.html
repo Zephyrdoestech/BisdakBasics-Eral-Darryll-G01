@@ -15,6 +15,20 @@
   <a class="is-active" href="{% url 'core:admin_feedback_list' %}" aria-current="page">Feedback queue ({{ open_feedback_count }})</a>
 </nav>
 
+<form class="admin-filter-bar" method="get">
+  <input type="hidden" name="status" value="{{ selected_status }}">
+  <select name="topic" aria-label="Filter by topic">
+    <option value="">All topics</option>
+    {% for val, label in topic_choices %}
+      <option value="{{ val }}"{% if selected_topic == val %} selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <button class="lessons-button lessons-button--outline" type="submit">Filter</button>
+  {% if selected_topic %}
+    <a class="text-button" href="?status={{ selected_status }}">Clear</a>
+  {% endif %}
+</form>
+
 <nav class="phrase-categories" aria-label="Filter feedback by status">
   <a class="{% if selected_status == 'OPEN' %}is-active{% endif %}" href="?status=OPEN{% if selected_topic %}&amp;topic={{ selected_topic }}{% endif %}">Open</a>
   <a class="{% if selected_status == 'IN_REVIEW' %}is-active{% endif %}" href="?status=IN_REVIEW{% if selected_topic %}&amp;topic={{ selected_topic }}{% endif %}">In review</a>

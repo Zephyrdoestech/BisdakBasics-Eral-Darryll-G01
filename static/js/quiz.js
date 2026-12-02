@@ -107,7 +107,7 @@ document.addEventListener("submit", async (event) => {
     const data = await response.json();
     if (!response.ok) {
       if (feedbackEl) {
-        feedbackEl.innerHTML = `<p class="grammar-feedback--retry">${data.error || "Please check your answer."}</p>`;
+        feedbackEl.innerHTML = `<p class="grammar-feedback--retry">${escapeHtml(data.error || "Please check your answer.")}</p>`;
       }
       return;
     }
@@ -117,6 +117,10 @@ document.addEventListener("submit", async (event) => {
         badgeEl.className = "status-pill status-pill--success";
         badgeEl.textContent = "✓ Solved";
       }
+      const solvedEl = document.querySelector("[data-grammar-solved-count]");
+      const totalEl = document.querySelector("[data-grammar-total-count]");
+      if (solvedEl && typeof data.solved_count === "number") solvedEl.textContent = String(data.solved_count);
+      if (totalEl && typeof data.total_count === "number") totalEl.textContent = String(data.total_count);
       if (feedbackEl) {
         feedbackEl.innerHTML = `<p class="grammar-feedback--ok"><strong>Sakto!</strong> ${escapeHtml(data.explanation)}</p>`;
       }

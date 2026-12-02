@@ -560,6 +560,23 @@ def learner_dashboard(request):
 
     total_lesson_target = len(published_lessons)
 
+    if latest_quiz and latest_attempt:
+        if latest_quiz[3] >= latest_attempt[2]:
+            recent_quiz_score = latest_quiz[0]
+            recent_quiz_lesson = latest_quiz[4]
+        else:
+            recent_quiz_score = latest_attempt[0]
+            recent_quiz_lesson = latest_attempt[3]
+    elif latest_quiz:
+        recent_quiz_score = latest_quiz[0]
+        recent_quiz_lesson = latest_quiz[4]
+    elif latest_attempt:
+        recent_quiz_score = latest_attempt[0]
+        recent_quiz_lesson = latest_attempt[3]
+    else:
+        recent_quiz_score = None
+        recent_quiz_lesson = ""
+
     return render(
         request,
         "core/learner_dashboard.html",
@@ -572,16 +589,8 @@ def learner_dashboard(request):
             "minutes_practiced_today": minutes_practiced_today,
             "daily_goal_target": daily_goal_target,
             "daily_goal_percent": daily_goal_percent,
-            "recent_quiz_score": (
-                latest_quiz[0]
-                if latest_quiz
-                else (latest_attempt[0] if latest_attempt else None)
-            ),
-            "recent_quiz_lesson": (
-                latest_quiz[4]
-                if latest_quiz
-                else (latest_attempt[3] if latest_attempt else "")
-            ),
+            "recent_quiz_score": recent_quiz_score,
+            "recent_quiz_lesson": recent_quiz_lesson,
             "achievements_count": achievements_count,
             "latest_achievement": latest_achievement,
             "milestones": milestones,
@@ -620,29 +629,35 @@ def admin_dashboard(request):
     draft_lesson_count = Lesson.objects.filter(is_published=False).count()
     draft_quiz_count = Quiz.objects.filter(is_published=False).count()
 
-    topic_completion = []
-    for lesson in (
+    top_lessons = list(
         Lesson.objects.filter(is_published=True)
         .select_related("category")
+        .only("id", "title", "category__name")
         .order_by("position", "id")[:6]
-    ):
-        completed = LessonProgress.objects.filter(
-            lesson=lesson, completed_at__isnull=False
-        ).count()
-        started_users = set(
-            LessonProgress.objects.filter(lesson=lesson).values_list("user_id", flat=True)
-        )
-        started_users.update(
-            PhrasePractice.objects.filter(phrase__lesson=lesson).values_list(
-                "user_id", flat=True
-            )
-        )
-        started_users.update(
-            QuizAttempt.objects.filter(quiz__lesson=lesson).values_list(
-                "user_id", flat=True
-            )
-        )
-        started = max(len(started_users), completed)
+    )
+    lesson_ids = [lesson.id for lesson in top_lessons]
+    completed_by_lesson = {}
+    started_by_lesson = {lid: set() for lid in lesson_ids}
+    if lesson_ids:
+        for lid, uid, completed_at in LessonProgress.objects.filter(
+            lesson_id__in=lesson_ids
+        ).values_list("lesson_id", "user_id", "completed_at"):
+            started_by_lesson[lid].add(uid)
+            if completed_at is not None:
+                completed_by_lesson[lid] = completed_by_lesson.get(lid, 0) + 1
+        for lid, uid in PhrasePractice.objects.filter(
+            phrase__lesson_id__in=lesson_ids
+        ).values_list("phrase__lesson_id", "user_id"):
+            started_by_lesson[lid].add(uid)
+        for lid, uid in QuizAttempt.objects.filter(
+            quiz__lesson_id__in=lesson_ids
+        ).values_list("quiz__lesson_id", "user_id"):
+            started_by_lesson[lid].add(uid)
+
+    topic_completion = []
+    for lesson in top_lessons:
+        completed = completed_by_lesson.get(lesson.id, 0)
+        started = max(len(started_by_lesson.get(lesson.id, ())), completed)
         rate = round(completed / started * 100) if started else 0
         topic_completion.append(
             {
@@ -1163,19 +1178,23 @@ def admin_phrase_list(request):
         "category__name",
         "category__slug",
     )
-    total_count = phrases.count()
-    if query:
-        phrases = phrases.filter(
-            Q(cebuano_text__icontains=query)
-            | Q(english_translation__icontains=query)
-            | Q(situation__icontains=query)
-        )
-    if category_slug:
-        phrases = phrases.filter(category__slug=category_slug)
-    if status_filter == "published":
-        phrases = phrases.filter(is_published=True)
-    elif status_filter == "draft":
-        phrases = phrases.filter(is_published=False)
+    if query or category_slug or status_filter:
+        total_count = phrases.count()
+        if query:
+            phrases = phrases.filter(
+                Q(cebuano_text__icontains=query)
+                | Q(english_translation__icontains=query)
+                | Q(situation__icontains=query)
+            )
+        if category_slug:
+            phrases = phrases.filter(category__slug=category_slug)
+        if status_filter == "published":
+            phrases = phrases.filter(is_published=True)
+        elif status_filter == "draft":
+            phrases = phrases.filter(is_published=False)
+    else:
+        phrases = list(phrases)
+        total_count = len(phrases)
 
     categories = PhraseCategory.objects.only("id", "name", "slug").order_by("name")
     return render(
@@ -1460,19 +1479,23 @@ def admin_lesson_list(request):
         "category__name",
         "category__slug",
     )
-    total_count = lessons.count()
-    if query:
-        lessons = lessons.filter(
-            Q(title__icontains=query)
-            | Q(situation__icontains=query)
-            | Q(summary__icontains=query)
-        )
-    if category_slug:
-        lessons = lessons.filter(category__slug=category_slug)
-    if status_filter == "published":
-        lessons = lessons.filter(is_published=True)
-    elif status_filter == "draft":
-        lessons = lessons.filter(is_published=False)
+    if query or category_slug or status_filter:
+        total_count = lessons.count()
+        if query:
+            lessons = lessons.filter(
+                Q(title__icontains=query)
+                | Q(situation__icontains=query)
+                | Q(summary__icontains=query)
+            )
+        if category_slug:
+            lessons = lessons.filter(category__slug=category_slug)
+        if status_filter == "published":
+            lessons = lessons.filter(is_published=True)
+        elif status_filter == "draft":
+            lessons = lessons.filter(is_published=False)
+    else:
+        lessons = list(lessons)
+        total_count = len(lessons)
 
     categories = LessonCategory.objects.only("id", "name", "slug").order_by("name")
     return render(
@@ -1734,16 +1757,14 @@ def quiz_take(request, slug):
                     ]
                 )
                 if passed:
-                    LessonProgress.objects.get_or_create(
+                    progress, created = LessonProgress.objects.get_or_create(
                         user=request.user,
                         lesson=quiz.lesson,
                         defaults={"completed_at": timezone.now()},
                     )
-                    LessonProgress.objects.filter(
-                        user=request.user,
-                        lesson=quiz.lesson,
-                        completed_at__isnull=True,
-                    ).update(completed_at=timezone.now())
+                    if not created and progress.completed_at is None:
+                        progress.completed_at = timezone.now()
+                        progress.save(update_fields=("completed_at",))
 
             return redirect(
                 "core:quiz_result", slug=quiz.slug, attempt_id=attempt.id
@@ -1970,19 +1991,23 @@ def admin_quiz_list(request):
         .annotate(question_count=Count("questions"))
         .order_by("lesson__position", "title")
     )
-    total_count = quizzes.count()
-    if query:
-        quizzes = quizzes.filter(
-            Q(title__icontains=query)
-            | Q(description__icontains=query)
-            | Q(lesson__title__icontains=query)
-        )
-    if lesson_slug:
-        quizzes = quizzes.filter(lesson__slug=lesson_slug)
-    if status_filter == "published":
-        quizzes = quizzes.filter(is_published=True)
-    elif status_filter == "draft":
-        quizzes = quizzes.filter(is_published=False)
+    if query or lesson_slug or status_filter:
+        total_count = quizzes.count()
+        if query:
+            quizzes = quizzes.filter(
+                Q(title__icontains=query)
+                | Q(description__icontains=query)
+                | Q(lesson__title__icontains=query)
+            )
+        if lesson_slug:
+            quizzes = quizzes.filter(lesson__slug=lesson_slug)
+        if status_filter == "published":
+            quizzes = quizzes.filter(is_published=True)
+        elif status_filter == "draft":
+            quizzes = quizzes.filter(is_published=False)
+    else:
+        quizzes = list(quizzes)
+        total_count = len(quizzes)
 
     lessons = Lesson.objects.only("id", "title", "slug").order_by("position", "title")
     return render(
@@ -2098,23 +2123,27 @@ def admin_grammar_list(request):
     exercises = GrammarExercise.objects.select_related("category", "lesson").order_by(
         "position", "title"
     )
-    total_count = exercises.count()
-    if query:
-        exercises = exercises.filter(
-            Q(title__icontains=query)
-            | Q(prompt__icontains=query)
-            | Q(correct_answer__icontains=query)
-        )
-    if category_slug:
-        exercises = exercises.filter(category__slug=category_slug)
-    if exercise_type in GrammarExercise.ExerciseType.values:
-        exercises = exercises.filter(exercise_type=exercise_type)
-    else:
+    if exercise_type not in GrammarExercise.ExerciseType.values:
         exercise_type = ""
-    if status_filter == "published":
-        exercises = exercises.filter(is_published=True)
-    elif status_filter == "draft":
-        exercises = exercises.filter(is_published=False)
+    if query or category_slug or exercise_type or status_filter:
+        total_count = exercises.count()
+        if query:
+            exercises = exercises.filter(
+                Q(title__icontains=query)
+                | Q(prompt__icontains=query)
+                | Q(correct_answer__icontains=query)
+            )
+        if category_slug:
+            exercises = exercises.filter(category__slug=category_slug)
+        if exercise_type:
+            exercises = exercises.filter(exercise_type=exercise_type)
+        if status_filter == "published":
+            exercises = exercises.filter(is_published=True)
+        elif status_filter == "draft":
+            exercises = exercises.filter(is_published=False)
+    else:
+        exercises = list(exercises)
+        total_count = len(exercises)
 
     categories = LessonCategory.objects.only("id", "name", "slug").order_by("name")
     return render(
@@ -2393,53 +2422,86 @@ def _build_report_data(period="all", category_slug=""):
         else None
     )
 
-    lessons_qs = Lesson.objects.filter(is_published=True).select_related("category")
+    lessons_qs = (
+        Lesson.objects.filter(is_published=True)
+        .select_related("category")
+        .only("id", "title", "position", "category__name")
+    )
     if category_slug:
         lessons_qs = lessons_qs.filter(category__slug=category_slug)
     lessons = list(lessons_qs.order_by("position", "id"))
+    lesson_ids = [lesson.id for lesson in lessons]
 
-    progress_qs = LessonProgress.objects.filter(
-        lesson__in=lessons, completed_at__isnull=False
-    )
-    if cutoff:
-        progress_qs = progress_qs.filter(completed_at__gte=cutoff)
+    completed_by_lesson = {}
+    started_by_lesson = {lid: set() for lid in lesson_ids}
+    quiz_scores_by_lesson = {}
+    all_quiz_scores = []
+    passed_quiz_attempts = 0
+    checkpoint_stats_by_lesson = {}
 
-    quiz_attempts_qs = QuizAttempt.objects.filter(quiz__lesson__in=lessons)
-    if cutoff:
-        quiz_attempts_qs = quiz_attempts_qs.filter(completed_at__gte=cutoff)
+    if lesson_ids:
+        progress_qs = LessonProgress.objects.filter(lesson_id__in=lesson_ids)
+        if cutoff:
+            progress_qs = progress_qs.filter(
+                Q(completed_at__gte=cutoff) | Q(completed_at__isnull=True)
+            )
+        for lid, uid, completed_at in progress_qs.values_list(
+            "lesson_id", "user_id", "completed_at"
+        ):
+            started_by_lesson[lid].add(uid)
+            if completed_at is not None:
+                completed_by_lesson[lid] = completed_by_lesson.get(lid, 0) + 1
+
+        practice_qs = PhrasePractice.objects.filter(phrase__lesson_id__in=lesson_ids)
+        if cutoff:
+            practice_qs = practice_qs.filter(last_practiced_at__gte=cutoff)
+        for lid, uid in practice_qs.values_list("phrase__lesson_id", "user_id"):
+            started_by_lesson[lid].add(uid)
+
+        quiz_attempts_qs = QuizAttempt.objects.filter(quiz__lesson_id__in=lesson_ids)
+        if cutoff:
+            quiz_attempts_qs = quiz_attempts_qs.filter(completed_at__gte=cutoff)
+        for lid, uid, score, passed in quiz_attempts_qs.values_list(
+            "quiz__lesson_id", "user_id", "score", "passed"
+        ):
+            started_by_lesson[lid].add(uid)
+            quiz_scores_by_lesson.setdefault(lid, []).append(score)
+            all_quiz_scores.append(score)
+            if passed:
+                passed_quiz_attempts += 1
+
+        missing_quiz_lesson_ids = [
+            lid for lid in lesson_ids if not quiz_scores_by_lesson.get(lid)
+        ]
+        if missing_quiz_lesson_ids:
+            cp_qs = LessonAttempt.objects.filter(lesson_id__in=missing_quiz_lesson_ids)
+            if cutoff:
+                cp_qs = cp_qs.filter(attempted_at__gte=cutoff)
+            for row in cp_qs.values("lesson_id").annotate(
+                avg=Avg("score"),
+                cnt=Count("id"),
+                passed_cnt=Count("id", filter=Q(is_correct=True)),
+            ):
+                checkpoint_stats_by_lesson[row["lesson_id"]] = row
 
     lesson_rows = []
     total_started = 0
     total_completed = 0
     for lesson in lessons:
-        completed = progress_qs.filter(lesson=lesson).count()
-        started_users = set(
-            LessonProgress.objects.filter(lesson=lesson).values_list("user_id", flat=True)
-        )
-        started_users.update(
-            PhrasePractice.objects.filter(phrase__lesson=lesson).values_list(
-                "user_id", flat=True
-            )
-        )
-        started_users.update(
-            QuizAttempt.objects.filter(quiz__lesson=lesson).values_list(
-                "user_id", flat=True
-            )
-        )
-        started = max(len(started_users), completed)
+        completed = completed_by_lesson.get(lesson.id, 0)
+        started = max(len(started_by_lesson.get(lesson.id, ())), completed)
         completion_rate = round(completed / started * 100) if started else 0
         total_started += started
         total_completed += completed
 
-        lesson_quiz_attempts = quiz_attempts_qs.filter(quiz__lesson=lesson)
-        avg_quiz = lesson_quiz_attempts.aggregate(avg=Avg("score"))["avg"]
-        attempt_count = lesson_quiz_attempts.count()
-        if avg_quiz is None:
-            cp_qs = LessonAttempt.objects.filter(lesson=lesson)
-            if cutoff:
-                cp_qs = cp_qs.filter(attempted_at__gte=cutoff)
-            avg_quiz = cp_qs.aggregate(avg=Avg("score"))["avg"]
-            attempt_count = cp_qs.count()
+        scores = quiz_scores_by_lesson.get(lesson.id)
+        if scores:
+            avg_quiz = sum(scores) / len(scores)
+            attempt_count = len(scores)
+        else:
+            cp_row = checkpoint_stats_by_lesson.get(lesson.id)
+            avg_quiz = cp_row["avg"] if cp_row else None
+            attempt_count = cp_row["cnt"] if cp_row else 0
 
         lesson_rows.append(
             {
@@ -2457,22 +2519,37 @@ def _build_report_data(period="all", category_slug=""):
     overall_completion = (
         round(total_completed / total_started * 100) if total_started else 0
     )
-    overall_quiz_avg = quiz_attempts_qs.aggregate(avg=Avg("score"))["avg"]
-    total_quiz_attempts = quiz_attempts_qs.count()
-    passed_quiz_attempts = quiz_attempts_qs.filter(passed=True).count()
-    if overall_quiz_avg is None:
-        cp_all = LessonAttempt.objects.filter(lesson__in=lessons)
+    if all_quiz_scores:
+        overall_quiz_avg = sum(all_quiz_scores) / len(all_quiz_scores)
+        total_quiz_attempts = len(all_quiz_scores)
+    elif checkpoint_stats_by_lesson:
+        cp_all_qs = LessonAttempt.objects.filter(lesson_id__in=lesson_ids)
         if cutoff:
-            cp_all = cp_all.filter(attempted_at__gte=cutoff)
-        overall_quiz_avg = cp_all.aggregate(avg=Avg("score"))["avg"]
-        total_quiz_attempts = cp_all.count()
-        passed_quiz_attempts = cp_all.filter(is_correct=True).count()
+            cp_all_qs = cp_all_qs.filter(attempted_at__gte=cutoff)
+        agg = cp_all_qs.aggregate(
+            avg=Avg("score"),
+            cnt=Count("id"),
+            passed_cnt=Count("id", filter=Q(is_correct=True)),
+        )
+        overall_quiz_avg = agg["avg"]
+        total_quiz_attempts = agg["cnt"] or 0
+        passed_quiz_attempts = agg["passed_cnt"] or 0
+    else:
+        overall_quiz_avg = None
+        total_quiz_attempts = 0
+        passed_quiz_attempts = 0
 
     grammar_qs = GrammarExerciseAttempt.objects.all()
+    if category_slug:
+        grammar_qs = grammar_qs.filter(exercise__category__slug=category_slug)
     if cutoff:
         grammar_qs = grammar_qs.filter(attempted_at__gte=cutoff)
-    grammar_total = grammar_qs.count()
-    grammar_correct = grammar_qs.filter(is_correct=True).count()
+    grammar_agg = grammar_qs.aggregate(
+        total=Count("id"),
+        correct=Count("id", filter=Q(is_correct=True)),
+    )
+    grammar_total = grammar_agg["total"] or 0
+    grammar_correct = grammar_agg["correct"] or 0
     grammar_accuracy = (
         round(grammar_correct / grammar_total * 100) if grammar_total else None
     )

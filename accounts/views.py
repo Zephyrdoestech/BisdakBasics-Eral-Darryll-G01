@@ -118,12 +118,22 @@ def profile(request):
         completed_lessons = completed_lessons_page
         completed_lesson_count = len(completed_lessons)
     practiced_phrase_count = PhrasePractice.objects.filter(user=request.user).count()
-    latest_quiz_attempt = (
+    quiz_rows = list(
         QuizAttempt.objects.filter(user=request.user)
         .select_related("quiz")
-        .only("score", "passed", "completed_at", "quiz__title")
         .order_by("-completed_at")
-        .first()
+        .values_list("score", "passed", "xp_awarded", "completed_at", "quiz__title")
+    )
+    latest_quiz_row = quiz_rows[0] if quiz_rows else None
+    latest_quiz_attempt = (
+        {
+            "score": latest_quiz_row[0],
+            "passed": latest_quiz_row[1],
+            "completed_at": latest_quiz_row[3],
+            "quiz": {"title": latest_quiz_row[4]},
+        }
+        if latest_quiz_row
+        else None
     )
     latest_attempt = (
         LessonAttempt.objects.filter(user=request.user)
@@ -132,12 +142,8 @@ def profile(request):
         .order_by("-attempted_at")
         .first()
     )
-    quiz_xp = (
-        QuizAttempt.objects.filter(user=request.user).aggregate(total=Sum("xp_awarded"))[
-            "total"
-        ]
-        or 0
-    )
+    quiz_xp = sum(row[2] for row in quiz_rows)
+    has_passed_quiz = any(row[1] for row in quiz_rows)
     solved_grammar_count = (
         GrammarExerciseAttempt.objects.filter(user=request.user, is_correct=True)
         .values("exercise_id")
@@ -160,10 +166,9 @@ def profile(request):
         "last_practiced_at", flat=True
     ):
         activity_dates.add(timezone.localtime(practiced_at).date())
-    for completed_at in QuizAttempt.objects.filter(user=request.user).values_list(
-        "completed_at", flat=True
-    ):
-        activity_dates.add(timezone.localtime(completed_at).date())
+    for _, _, _, completed_at, _ in quiz_rows:
+        if completed_at:
+            activity_dates.add(timezone.localtime(completed_at).date())
 
     today = timezone.localdate()
     streak_days = 0
@@ -183,18 +188,25 @@ def profile(request):
         milestones.append("First conversation")
     if completed_lesson_count >= 1:
         milestones.append("First lesson complete")
-    if QuizAttempt.objects.filter(user=request.user, passed=True).exists():
+    if has_passed_quiz:
         milestones.append("Quiz passed")
     if solved_grammar_count >= 1:
         milestones.append("Grammar builder")
     if streak_days >= 3:
         milestones.append("Three-day learner")
 
-    recent_quiz_score = (
-        latest_quiz_attempt.score
-        if latest_quiz_attempt
-        else (latest_attempt.score if latest_attempt else None)
-    )
+    if latest_quiz_row and latest_attempt:
+        recent_quiz_score = (
+            latest_quiz_row[0]
+            if latest_quiz_row[3] >= latest_attempt.attempted_at
+            else latest_attempt.score
+        )
+    elif latest_quiz_row:
+        recent_quiz_score = latest_quiz_row[0]
+    elif latest_attempt:
+        recent_quiz_score = latest_attempt.score
+    else:
+        recent_quiz_score = None
 
     return render(
         request,

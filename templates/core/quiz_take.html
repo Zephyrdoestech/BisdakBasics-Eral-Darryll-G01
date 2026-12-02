@@ -9,7 +9,7 @@
 <h1>{{ quiz.title }}</h1>
 <p class="lessons-intro" data-quiz-step-label>Question <span data-quiz-current-num>1</span> of {{ question_count }} · No time limit · Pass {{ quiz.pass_score }}%</p>
 
-<div class="lessons-library-progress" role="progressbar" aria-label="Quiz progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+<div class="lessons-library-progress" role="progressbar" aria-label="Quiz progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{% widthratio 1 question_count 100 %}">
   <span data-quiz-progress-bar style="width: {% widthratio 1 question_count 100 %}%"></span>
 </div>
 

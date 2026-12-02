@@ -22,11 +22,16 @@
         {% if request.user.role == "LEARNER" %}
           <a class="profile-nav__link" href="{% url 'core:lesson_list' %}">Lessons</a>
           <a class="profile-nav__link" href="{% url 'core:phrasebook' %}">Phrasebook</a>
+          <a class="profile-nav__link" href="{% url 'core:quiz_list' %}">Quizzes</a>
+          <a class="profile-nav__link" href="{% url 'core:grammar_list' %}">Grammar</a>
+          <a class="profile-nav__link" href="{% url 'core:learner_feedback' %}">Feedback</a>
         {% else %}
           <a class="profile-nav__link" href="{% url 'core:admin_lesson_list' %}">Lessons</a>
           <a class="profile-nav__link" href="{% url 'core:admin_phrase_list' %}">Phrasebook</a>
+          <a class="profile-nav__link" href="{% url 'core:admin_quiz_list' %}">Quizzes</a>
+          <a class="profile-nav__link" href="{% url 'core:admin_grammar_list' %}">Grammar</a>
+          <a class="profile-nav__link" href="{% url 'core:admin_reports' %}">Reports</a>
         {% endif %}
-        <span class="profile-nav__link profile-nav__link--disabled" aria-disabled="true">Quizzes <small>Coming soon</small></span>
         <a class="profile-nav__link profile-nav__link--active" href="{% url 'accounts:profile' %}" aria-current="page">My Profile</a>
       </nav>
       <p class="profile-sidebar__quote">One small conversation<br>can open a new door.</p>
@@ -78,8 +83,19 @@
 
       <section class="profile-card profile-story" aria-labelledby="learning-story-heading">
         <h2 id="learning-story-heading">Your learning story</h2>
-        <p class="profile-story__label">Learning progress · {{ completed_lesson_count }} lesson{{ completed_lesson_count|pluralize }} completed · {{ practiced_phrase_count }} phrase{{ practiced_phrase_count|pluralize }} practiced · {{ xp_points }} XP</p>
-        {% if completed_lessons or practiced_phrase_count or latest_attempt %}
+        <div class="learner-indicators profile-story__indicators" aria-label="Streak and experience points">
+          <div class="learner-indicator learner-indicator--streak"><span>{{ streak_days }}-day streak</span></div>
+          <div class="learner-indicator learner-indicator--points"><span><span aria-hidden="true">★</span> {{ xp_points }} XP</span></div>
+        </div>
+        <p class="profile-story__label">Learning progress · {{ completed_lesson_count }} lesson{{ completed_lesson_count|pluralize }} completed · {{ practiced_phrase_count }} phrase{{ practiced_phrase_count|pluralize }} practiced{% if recent_quiz_score is not None %} · Recent quiz: {{ recent_quiz_score }}%{% endif %}</p>
+        {% if milestones %}
+          <ul class="milestone-list" aria-label="Earned milestones">
+            {% for badge in milestones %}
+              <li class="milestone-pill"><span aria-hidden="true">★</span> {{ badge }}</li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+        {% if completed_lessons or practiced_phrase_count or latest_attempt or latest_quiz_attempt %}
           <dl class="profile-summary__details" style="margin-top: 14px;">
             {% for record in completed_lessons %}
               <div>
@@ -87,7 +103,12 @@
                 <dd><a href="{% url 'core:lesson_detail' record.lesson.slug %}">{{ record.lesson.title }}</a> (+20 XP)</dd>
               </div>
             {% endfor %}
-            {% if latest_attempt %}
+            {% if latest_quiz_attempt %}
+              <div>
+                <dt>Latest quiz ({{ latest_quiz_attempt.quiz.title }})</dt>
+                <dd>{{ latest_quiz_attempt.score }}% · {% if latest_quiz_attempt.passed %}Passed{% else %}Keep practicing{% endif %}</dd>
+              </div>
+            {% elif latest_attempt %}
               <div>
                 <dt>Latest checkpoint ({{ latest_attempt.lesson.title }})</dt>
                 <dd>{{ latest_attempt.score }}% · {% if latest_attempt.is_correct %}Passed{% else %}Needs review{% endif %}</dd>

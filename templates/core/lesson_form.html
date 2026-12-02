@@ -1,7 +1,7 @@
-{% extends "base.html" %}
+{% extends "core/_admin_shell.html" %}
 {% block title %}{{ heading }} | Bisdak Basics{% endblock %}
-{% block content %}
-<main class="lesson-page" id="main-content">
+{% block admin_content %}
+<div class="lesson-page">
   <a href="{% url 'core:admin_lesson_list' %}" class="lesson-back">← Manage lessons</a>
   <header class="lesson-heading"><p class="eyebrow">Administrator content management</p><h1>{{ heading }}</h1></header>
   <form class="lesson-form" method="post" enctype="multipart/form-data" novalidate>{% csrf_token %}
@@ -20,5 +20,5 @@
     </section>
     <div class="lesson-form__actions"><button class="button button--primary" type="submit">Save lesson</button><a class="button button--outline" href="{% url 'core:admin_lesson_list' %}">Cancel</a></div>
   </form>
-</main>
+</div>
 {% endblock %}

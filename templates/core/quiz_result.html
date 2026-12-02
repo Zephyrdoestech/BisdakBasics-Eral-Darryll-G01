@@ -1,0 +1,78 @@
+{% extends "core/_learner_shell.html" %}
+{% load static %}
+
+{% block title %}Results · {{ quiz.title }} | Bisdak Basics{% endblock %}
+
+{% block learner_content %}
+<p class="lessons-eyebrow">{{ quiz.lesson.title }} / Checkpoint complete</p>
+<h1>{% if attempt.passed %}Maayo kaayo, {{ request.user.first_name|default:request.user.username }}!{% else %}Good practice, {{ request.user.first_name|default:request.user.username }}.{% endif %}</h1>
+
+<section class="quiz-result-hero{% if attempt.passed %} is-passed{% else %} is-retry{% endif %}" aria-labelledby="quiz-score-heading">
+  <img src="{% static 'images/figma-bito-tip.svg' %}" alt="Bito" width="120" height="93" decoding="async">
+  <div class="quiz-result-hero__body">
+    <div class="quiz-result-badges">
+      <span class="status-pill {% if attempt.passed %}status-pill--success{% else %}status-pill--info{% endif %}">
+        {% if attempt.passed %}✓ Passed{% else %}Pass mark: {{ quiz.pass_score }}%{% endif %}
+      </span>
+      {% if attempt.xp_awarded %}
+        <span class="status-pill status-pill--xp">★ +{{ attempt.xp_awarded }} XP</span>
+      {% endif %}
+    </div>
+    <p class="quiz-result-score" id="quiz-score-heading">{{ attempt.score }}%</p>
+    <p class="quiz-result-summary">{{ attempt.correct_count }} of {{ attempt.total_questions }} answers correct</p>
+    <p class="quiz-result-copy">
+      {% if attempt.passed and not missed_answers %}
+        Every single phrase clicked! You are ready for your next everyday Cebuano step.
+      {% elif attempt.passed %}
+        A lovely step forward. Review the phrase{{ missed_answers|length|pluralize }} below, then keep going.
+      {% else %}
+        A good try. Review the answers below, revisit the lesson phrases, and try again whenever you’re ready.
+      {% endif %}
+    </p>
+    <div class="quiz-result-actions">
+      <a class="lessons-button lessons-button--primary" href="{% url 'core:quiz_take' quiz.slug %}">Retake Quiz →</a>
+      {% if next_lesson and attempt.passed %}
+        <a class="lessons-button lessons-button--outline" href="{% url 'core:lesson_detail' next_lesson.slug %}">Next Lesson: {{ next_lesson.title }} →</a>
+      {% else %}
+        <a class="lessons-button lessons-button--outline" href="{% url 'core:lesson_detail' quiz.lesson.slug %}">Review Lesson</a>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+{% if missed_answers %}
+  <section class="quiz-review-section" aria-labelledby="review-heading">
+    <h2 id="review-heading">{{ missed_answers|length }} question{{ missed_answers|length|pluralize }} to revisit</h2>
+    <div class="quiz-review-list">
+      {% for item in missed_answers %}
+        <article class="quiz-review-card quiz-review-card--missed">
+          <p class="quiz-review-card__prompt"><strong>{{ item.number }}</strong> {{ item.prompt }}</p>
+          <p class="quiz-review-card__wrong">Your answer: <span>{{ item.selected_text }}</span></p>
+          <p class="quiz-review-card__right">Correct answer: <strong>{{ item.correct_text }}</strong></p>
+          {% if item.explanation %}<p class="quiz-review-card__note">{{ item.explanation }}</p>{% endif %}
+        </article>
+      {% endfor %}
+    </div>
+  </section>
+{% endif %}
+
+{% if correct_answers %}
+  <section class="quiz-review-section" aria-labelledby="correct-heading">
+    <h2 id="correct-heading">{{ correct_answers|length }} phrase{{ correct_answers|length|pluralize }} you’ve got!</h2>
+    <div class="quiz-correct-grid">
+      {% for item in correct_answers %}
+        <article class="quiz-review-card quiz-review-card--correct">
+          <p class="quiz-review-card__prompt"><span aria-hidden="true">✓</span> {{ item.prompt }}</p>
+          <p class="quiz-review-card__right"><strong>{{ item.correct_text }}</strong></p>
+          {% if item.explanation %}<p class="quiz-review-card__note">{{ item.explanation }}</p>{% endif %}
+        </article>
+      {% endfor %}
+    </div>
+  </section>
+{% endif %}
+
+<div class="quiz-result-footer">
+  <a class="lessons-button lessons-button--outline" href="{% url 'core:lesson_list' %}">Learning Path</a>
+  <a class="lessons-button lessons-button--outline" href="{% url 'core:learner_dashboard' %}">Dashboard</a>
+</div>
+{% endblock %}

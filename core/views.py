@@ -1,3 +1,4 @@
+import csv
 import re
 
 from django.contrib import messages
@@ -5,16 +6,20 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Avg, Case, Count, Exists, F, OuterRef, Q, Subquery, When
+from django.db.models import Avg, Case, Count, Exists, F, OuterRef, Q, Subquery, Sum, When
 from django.db.models.deletion import ProtectedError
-from django.http import Http404, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST, require_http_methods, require_safe
 
+from accounts.forms import AdminLearnerCreateForm, AdminLearnerUpdateForm
 from accounts.models import Profile, User
 from .forms import (
+    FeedbackReviewForm,
+    GrammarExerciseForm,
+    LearnerFeedbackForm,
     LessonForm,
     LessonPhraseFormSet,
     PhraseCategoryForm,
@@ -22,8 +27,13 @@ from .forms import (
     PhraseRequestForm,
     PhraseRequestReviewForm,
     PhraseSearchForm,
+    QuizForm,
+    QuizQuestionFormSet,
 )
 from .models import (
+    GrammarExercise,
+    GrammarExerciseAttempt,
+    LearnerFeedback,
     Lesson,
     LessonAttempt,
     LessonCategory,
@@ -33,6 +43,10 @@ from .models import (
     PhraseCategory,
     PhrasePractice,
     PhraseRequest,
+    Quiz,
+    QuizAnswer,
+    QuizAttempt,
+    QuizQuestion,
 )
 
 
@@ -367,6 +381,17 @@ def learner_dashboard(request):
         .order_by("-attempted_at")
         .values_list("score", "is_correct", "attempted_at", "lesson__title")[:20]
     )
+    quiz_attempts = list(
+        QuizAttempt.objects.filter(user=request.user)
+        .order_by("-completed_at")
+        .values_list("score", "passed", "xp_awarded", "completed_at", "quiz__title", "correct_count", "total_questions")[:20]
+    )
+    grammar_attempts = list(
+        GrammarExerciseAttempt.objects.filter(user=request.user)
+        .order_by("-attempted_at")
+        .values_list("exercise_id", "is_correct", "attempted_at", "exercise__title")[:20]
+    )
+    latest_quiz = quiz_attempts[0] if quiz_attempts else None
     latest_attempt = attempts[0] if attempts else None
 
     activity_dates = set()
@@ -394,26 +419,107 @@ def learner_dashboard(request):
         if attempted_at:
             activity_dates.add(timezone.localtime(attempted_at).date())
 
+    for _, _, _, completed_at, _, _, _ in quiz_attempts:
+        if completed_at:
+            q_date = timezone.localtime(completed_at).date()
+            activity_dates.add(q_date)
+            if q_date == today:
+                minutes_practiced_today += 5
+
+    for _, _, attempted_at, _ in grammar_attempts:
+        if attempted_at:
+            g_date = timezone.localtime(attempted_at).date()
+            activity_dates.add(g_date)
+            if g_date == today:
+                minutes_practiced_today += 2
+
     daily_goal_target = _extract_daily_goal_minutes(request.user)
     daily_goal_percent = min(
         100, round(minutes_practiced_today / daily_goal_target * 100)
     )
     streak_days = _calculate_streak_days(activity_dates, today)
-    xp_points = (completed_lesson_count * 20) + (len(practice_records) * 5)
+    quiz_xp = (
+        QuizAttempt.objects.filter(user=request.user).aggregate(total=Sum("xp_awarded"))[
+            "total"
+        ]
+        or 0
+    )
+    solved_grammar_count = (
+        GrammarExerciseAttempt.objects.filter(user=request.user, is_correct=True)
+        .values("exercise_id")
+        .distinct()
+        .count()
+    )
+    xp_points = (
+        (completed_lesson_count * 20)
+        + (len(practice_records) * 5)
+        + quiz_xp
+        + (solved_grammar_count * 10)
+    )
 
     milestones = []
     if practice_records:
-        milestones.append("First Phrase Practiced")
+        milestones.append("First conversation")
     if completed_lesson_count >= 1:
-        milestones.append("First Lesson Complete")
-    if any(is_correct for _, is_correct, _, _ in attempts):
-        milestones.append("Checkpoint Passed")
+        milestones.append("First lesson complete")
+    if any(is_correct for _, is_correct, _, _ in attempts) or any(
+        passed for _, passed, _, _, _, _, _ in quiz_attempts
+    ):
+        milestones.append("Checkpoint passed")
+    if solved_grammar_count >= 1:
+        milestones.append("Grammar builder")
     if minutes_practiced_today >= daily_goal_target:
-        milestones.append("Daily Goal Reached")
+        milestones.append("Daily goal reached")
     if path_data["all_lessons_completed"]:
-        milestones.append("Trail Finisher")
+        milestones.append("Trail finisher")
     achievements_count = len(milestones)
     latest_achievement = milestones[-1] if milestones else ""
+    next_milestone = (
+        "Complete all beginner lessons to unlock Trail finisher."
+        if not path_data["all_lessons_completed"]
+        else "All beginner milestones unlocked!"
+    )
+
+    recent_events = []
+    lesson_title_by_id = {l.id: l.title for l in published_lessons}
+    for lesson_id, completed_at in progress_records:
+        if completed_at:
+            recent_events.append(
+                (
+                    completed_at,
+                    f"Completed {lesson_title_by_id.get(lesson_id, 'lesson')}",
+                    "Lesson completed · +20 XP",
+                )
+            )
+    for score, passed, xp_awarded, completed_at, quiz_title, c_cnt, t_cnt in quiz_attempts[:5]:
+        if completed_at:
+            recent_events.append(
+                (
+                    completed_at,
+                    f"Scored {score}% on {quiz_title}",
+                    f"{c_cnt} of {t_cnt} correct" + (f" · +{xp_awarded} XP" if xp_awarded else ""),
+                )
+            )
+    for _, is_correct, attempted_at, ex_title in grammar_attempts[:5]:
+        if attempted_at:
+            recent_events.append(
+                (
+                    attempted_at,
+                    f"Practiced grammar: {ex_title}",
+                    "Correct answer" if is_correct else "Needs another try",
+                )
+            )
+    recent_events.sort(key=lambda item: item[0], reverse=True)
+    recent_activities = []
+    for dt, title, detail in recent_events[:4]:
+        ev_date = timezone.localtime(dt).date()
+        if ev_date == today:
+            when = "Today"
+        elif ev_date == today - timezone.timedelta(days=1):
+            when = "Yesterday"
+        else:
+            when = ev_date.strftime("%d %b")
+        recent_activities.append({"when": when, "title": title, "detail": detail})
 
     up_next_lesson = next(
         (
@@ -466,10 +572,21 @@ def learner_dashboard(request):
             "minutes_practiced_today": minutes_practiced_today,
             "daily_goal_target": daily_goal_target,
             "daily_goal_percent": daily_goal_percent,
-            "recent_quiz_score": latest_attempt[0] if latest_attempt else None,
-            "recent_quiz_lesson": latest_attempt[3] if latest_attempt else "",
+            "recent_quiz_score": (
+                latest_quiz[0]
+                if latest_quiz
+                else (latest_attempt[0] if latest_attempt else None)
+            ),
+            "recent_quiz_lesson": (
+                latest_quiz[4]
+                if latest_quiz
+                else (latest_attempt[3] if latest_attempt else "")
+            ),
             "achievements_count": achievements_count,
             "latest_achievement": latest_achievement,
+            "milestones": milestones,
+            "next_milestone": next_milestone,
+            "recent_activities": recent_activities,
             "path_items": path_data["path_items"],
             "current_lesson": current_lesson,
             "up_next_title": up_next_title,
@@ -491,18 +608,84 @@ def admin_dashboard(request):
     lesson_completion_count = LessonProgress.objects.filter(
         completed_at__isnull=False
     ).count()
-    avg_score = LessonAttempt.objects.aggregate(avg=Avg("score"))["avg"]
+    quiz_avg = QuizAttempt.objects.aggregate(avg=Avg("score"))["avg"]
+    if quiz_avg is None:
+        quiz_avg = LessonAttempt.objects.aggregate(avg=Avg("score"))["avg"]
     pending_requests_count = PhraseRequest.objects.filter(
         status=PhraseRequest.Status.PENDING
     ).count()
+    open_feedback_count = LearnerFeedback.objects.filter(
+        status=LearnerFeedback.Status.OPEN
+    ).count()
+    draft_lesson_count = Lesson.objects.filter(is_published=False).count()
+    draft_quiz_count = Quiz.objects.filter(is_published=False).count()
+
+    topic_completion = []
+    for lesson in (
+        Lesson.objects.filter(is_published=True)
+        .select_related("category")
+        .order_by("position", "id")[:6]
+    ):
+        completed = LessonProgress.objects.filter(
+            lesson=lesson, completed_at__isnull=False
+        ).count()
+        started_users = set(
+            LessonProgress.objects.filter(lesson=lesson).values_list("user_id", flat=True)
+        )
+        started_users.update(
+            PhrasePractice.objects.filter(phrase__lesson=lesson).values_list(
+                "user_id", flat=True
+            )
+        )
+        started_users.update(
+            QuizAttempt.objects.filter(quiz__lesson=lesson).values_list(
+                "user_id", flat=True
+            )
+        )
+        started = max(len(started_users), completed)
+        rate = round(completed / started * 100) if started else 0
+        topic_completion.append(
+            {
+                "title": lesson.title,
+                "category": lesson.category.name,
+                "completed": completed,
+                "started": started,
+                "rate": rate,
+            }
+        )
+
+    workspace_events = []
+    for l in Lesson.objects.order_by("-updated_at").only("title", "updated_at")[:3]:
+        workspace_events.append((l.updated_at, f"Lesson updated: {l.title}"))
+    for q in Quiz.objects.order_by("-updated_at").only("title", "updated_at")[:3]:
+        workspace_events.append((q.updated_at, f"Quiz updated: {q.title}"))
+    for req in PhraseRequest.objects.order_by("-created_at").only(
+        "requested_phrase", "created_at"
+    )[:3]:
+        workspace_events.append(
+            (req.created_at, f"Phrase request: {req.requested_phrase}")
+        )
+    for fb in LearnerFeedback.objects.order_by("-created_at").only("subject", "created_at")[:2]:
+        workspace_events.append((fb.created_at, f"Learner feedback: {fb.subject}"))
+    workspace_events.sort(key=lambda item: item[0], reverse=True)
+    recent_workspace_activity = [
+        {"when": timezone.localtime(dt).strftime("%d %b, %H:%M"), "label": label}
+        for dt, label in workspace_events[:6]
+    ]
+
     return render(
         request,
         "core/admin_dashboard.html",
         {
             "learner_count": learner_count,
             "lesson_completion_count": lesson_completion_count,
-            "quiz_average_score": round(avg_score) if avg_score is not None else None,
+            "quiz_average_score": round(quiz_avg) if quiz_avg is not None else None,
             "pending_requests_count": pending_requests_count,
+            "open_feedback_count": open_feedback_count,
+            "draft_lesson_count": draft_lesson_count,
+            "draft_quiz_count": draft_quiz_count,
+            "topic_completion": topic_completion,
+            "recent_workspace_activity": recent_workspace_activity,
         },
     )
 
@@ -663,6 +846,13 @@ def lesson_detail(request, slug):
     phrase_count = len(phrases)
     practice_percent = round(completed_count / phrase_count * 100) if phrase_count else 0
     all_phrases_practiced = bool(phrase_count and completed_count >= phrase_count)
+    lesson_quiz = (
+        Quiz.objects.filter(lesson=lesson, is_published=True)
+        .annotate(question_count=Count("questions"))
+        .filter(question_count__gt=0)
+        .only("id", "title", "slug")
+        .first()
+    )
     return render(
         request,
         "core/lesson_detail.html",
@@ -679,6 +869,7 @@ def lesson_detail(request, slug):
             "all_phrases_practiced": all_phrases_practiced,
             "progress": progress,
             "last_attempt": last_attempt,
+            "lesson_quiz": lesson_quiz,
         },
     )
 
@@ -958,15 +1149,47 @@ def phrase_requests(request):
 @require_safe
 def admin_phrase_list(request):
     _require_role(request, User.Role.ADMIN)
+    query = (request.GET.get("q") or "").strip()
+    category_slug = (request.GET.get("category") or "").strip()
+    status_filter = (request.GET.get("status") or "").strip()
+
     phrases = Phrase.objects.select_related("category").only(
         "id",
         "cebuano_text",
         "english_translation",
         "situation",
+        "audio",
         "is_published",
         "category__name",
+        "category__slug",
     )
-    return render(request, "core/admin_phrase_list.html", {"phrases": phrases})
+    total_count = phrases.count()
+    if query:
+        phrases = phrases.filter(
+            Q(cebuano_text__icontains=query)
+            | Q(english_translation__icontains=query)
+            | Q(situation__icontains=query)
+        )
+    if category_slug:
+        phrases = phrases.filter(category__slug=category_slug)
+    if status_filter == "published":
+        phrases = phrases.filter(is_published=True)
+    elif status_filter == "draft":
+        phrases = phrases.filter(is_published=False)
+
+    categories = PhraseCategory.objects.only("id", "name", "slug").order_by("name")
+    return render(
+        request,
+        "core/admin_phrase_list.html",
+        {
+            "phrases": phrases,
+            "categories": categories,
+            "query": query,
+            "selected_category": category_slug,
+            "selected_status": status_filter,
+            "total_count": total_count,
+        },
+    )
 
 
 @login_required
@@ -1143,7 +1366,16 @@ def admin_phrase_requests(request):
     return render(
         request,
         "core/admin_phrase_requests.html",
-        {"phrase_requests": requests, "selected_status": status},
+        {
+            "phrase_requests": requests,
+            "selected_status": status,
+            "pending_requests_count": PhraseRequest.objects.filter(
+                status=PhraseRequest.Status.PENDING
+            ).count(),
+            "open_feedback_count": LearnerFeedback.objects.filter(
+                status=LearnerFeedback.Status.OPEN
+            ).count(),
+        },
     )
 
 
@@ -1214,6 +1446,10 @@ def admin_phrase_request_review(request, request_id):
 @require_safe
 def admin_lesson_list(request):
     _require_role(request, User.Role.ADMIN)
+    query = (request.GET.get("q") or "").strip()
+    category_slug = (request.GET.get("category") or "").strip()
+    status_filter = (request.GET.get("status") or "").strip()
+
     lessons = Lesson.objects.select_related("category").only(
         "id",
         "title",
@@ -1222,8 +1458,35 @@ def admin_lesson_list(request):
         "is_published",
         "position",
         "category__name",
+        "category__slug",
     )
-    return render(request, "core/admin_lesson_list.html", {"lessons": lessons})
+    total_count = lessons.count()
+    if query:
+        lessons = lessons.filter(
+            Q(title__icontains=query)
+            | Q(situation__icontains=query)
+            | Q(summary__icontains=query)
+        )
+    if category_slug:
+        lessons = lessons.filter(category__slug=category_slug)
+    if status_filter == "published":
+        lessons = lessons.filter(is_published=True)
+    elif status_filter == "draft":
+        lessons = lessons.filter(is_published=False)
+
+    categories = LessonCategory.objects.only("id", "name", "slug").order_by("name")
+    return render(
+        request,
+        "core/admin_lesson_list.html",
+        {
+            "lessons": lessons,
+            "categories": categories,
+            "query": query,
+            "selected_category": category_slug,
+            "selected_status": status_filter,
+            "total_count": total_count,
+        },
+    )
 
 
 @login_required
@@ -1335,3 +1598,1009 @@ def admin_lesson_delete(request, slug):
             )
     messages.success(request, "Lesson deleted successfully.")
     return redirect("core:admin_lesson_list")
+
+
+def _normalize_answer(text):
+    cleaned = " ".join((text or "").strip().split()).casefold()
+    return cleaned.rstrip(".!?")
+
+
+def _csv_safe(value):
+    text = "" if value is None else str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+# ---------------------------------------------------------------------------
+# Learner Quizzes, Grammar Exercises, and Feedback
+# ---------------------------------------------------------------------------
+
+
+@login_required
+@require_safe
+def quiz_list(request):
+    _require_role(request, User.Role.LEARNER)
+    path_data = _build_learning_path(request.user)
+    unlocked_ids = path_data["unlocked_lesson_ids"]
+
+    quizzes = list(
+        Quiz.objects.filter(is_published=True)
+        .select_related("lesson", "lesson__category")
+        .annotate(question_count=Count("questions"))
+        .filter(question_count__gt=0)
+        .order_by("lesson__position", "id")
+    )
+    attempts_by_quiz = {}
+    for attempt in (
+        QuizAttempt.objects.filter(user=request.user, quiz__in=quizzes)
+        .order_by("-completed_at")
+    ):
+        entry = attempts_by_quiz.setdefault(
+            attempt.quiz_id,
+            {"latest": attempt, "best_score": attempt.score, "passed": attempt.passed, "count": 0},
+        )
+        entry["count"] += 1
+        if attempt.score > entry["best_score"]:
+            entry["best_score"] = attempt.score
+        if attempt.passed:
+            entry["passed"] = True
+
+    for quiz in quizzes:
+        quiz.is_unlocked = quiz.lesson_id in unlocked_ids
+        info = attempts_by_quiz.get(quiz.id)
+        quiz.attempt_info = info
+
+    return render(
+        request,
+        "core/quiz_list.html",
+        {
+            "quizzes": quizzes,
+            "current_lesson": path_data["current_lesson"],
+        },
+    )
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def quiz_take(request, slug):
+    _require_role(request, User.Role.LEARNER)
+    quiz = get_object_or_404(
+        Quiz.objects.select_related("lesson", "lesson__category"),
+        slug=slug,
+        is_published=True,
+    )
+    questions = list(quiz.questions.all())
+    if not questions:
+        raise Http404("Quiz has no questions.")
+
+    locked_req = _get_locked_lesson_redirect(request.user, quiz.lesson_id)
+    if locked_req is not None:
+        _, req_title, _ = locked_req
+        messages.info(
+            request,
+            f'Complete "{req_title}" first to unlock "{quiz.title}".',
+        )
+        return redirect("core:quiz_list")
+
+    selected_answers = {}
+    if request.method == "POST":
+        missing = []
+        for question in questions:
+            choice = (request.POST.get(f"question_{question.id}") or "").strip()
+            if choice not in {"A", "B", "C", "D"}:
+                missing.append(question.id)
+            else:
+                selected_answers[question.id] = choice
+
+        if missing:
+            messages.error(
+                request,
+                "Please answer every question before submitting your quiz.",
+            )
+        else:
+            total_questions = len(questions)
+            correct_count = sum(
+                1
+                for q in questions
+                if selected_answers[q.id] == q.correct_answer
+            )
+            score = round(correct_count / total_questions * 100)
+            passed = score >= quiz.pass_score
+
+            with transaction.atomic():
+                already_passed = QuizAttempt.objects.filter(
+                    user=request.user, quiz=quiz, passed=True
+                ).exists()
+                xp_awarded = quiz.xp_reward if (passed and not already_passed) else 0
+                attempt = QuizAttempt.objects.create(
+                    user=request.user,
+                    quiz=quiz,
+                    score=score,
+                    correct_count=correct_count,
+                    total_questions=total_questions,
+                    passed=passed,
+                    xp_awarded=xp_awarded,
+                )
+                QuizAnswer.objects.bulk_create(
+                    [
+                        QuizAnswer(
+                            attempt=attempt,
+                            question=q,
+                            selected_answer=selected_answers[q.id],
+                            is_correct=(selected_answers[q.id] == q.correct_answer),
+                        )
+                        for q in questions
+                    ]
+                )
+                if passed:
+                    LessonProgress.objects.get_or_create(
+                        user=request.user,
+                        lesson=quiz.lesson,
+                        defaults={"completed_at": timezone.now()},
+                    )
+                    LessonProgress.objects.filter(
+                        user=request.user,
+                        lesson=quiz.lesson,
+                        completed_at__isnull=True,
+                    ).update(completed_at=timezone.now())
+
+            return redirect(
+                "core:quiz_result", slug=quiz.slug, attempt_id=attempt.id
+            )
+
+    for question in questions:
+        question.selected_choice = selected_answers.get(question.id, "")
+
+    return render(
+        request,
+        "core/quiz_take.html",
+        {
+            "quiz": quiz,
+            "questions": questions,
+            "question_count": len(questions),
+        },
+    )
+
+
+@login_required
+@require_safe
+def quiz_result(request, slug, attempt_id):
+    _require_role(request, User.Role.LEARNER)
+    attempt = get_object_or_404(
+        QuizAttempt.objects.select_related("quiz", "quiz__lesson", "quiz__lesson__category"),
+        pk=attempt_id,
+        quiz__slug=slug,
+        user=request.user,
+    )
+    answers = list(
+        attempt.answers.select_related("question").order_by(
+            "question__position", "question__id"
+        )
+    )
+    missed_answers = []
+    correct_answers = []
+    for idx, ans in enumerate(answers, start=1):
+        q = ans.question
+        item = {
+            "number": f"{idx:02d}",
+            "prompt": q.prompt,
+            "selected_text": q.get_option_text(ans.selected_answer),
+            "correct_text": q.get_option_text(q.correct_answer),
+            "explanation": q.explanation,
+        }
+        if ans.is_correct:
+            correct_answers.append(item)
+        else:
+            missed_answers.append(item)
+
+    next_lesson = (
+        Lesson.objects.filter(is_published=True)
+        .exclude(pk=attempt.quiz.lesson_id)
+        .filter(
+            Q(position__gt=attempt.quiz.lesson.position)
+            | Q(position=attempt.quiz.lesson.position, pk__gt=attempt.quiz.lesson_id)
+        )
+        .order_by("position", "pk")
+        .only("title", "slug")
+        .first()
+    )
+
+    return render(
+        request,
+        "core/quiz_result.html",
+        {
+            "attempt": attempt,
+            "quiz": attempt.quiz,
+            "missed_answers": missed_answers,
+            "correct_answers": correct_answers,
+            "next_lesson": next_lesson,
+        },
+    )
+
+
+@login_required
+@require_safe
+def grammar_list(request):
+    _require_role(request, User.Role.LEARNER)
+    category_slug = (request.GET.get("category") or "").strip()
+    exercise_type = (request.GET.get("type") or "").strip()
+
+    exercises_qs = GrammarExercise.objects.filter(is_published=True).select_related(
+        "category", "lesson"
+    )
+    if category_slug:
+        exercises_qs = exercises_qs.filter(category__slug=category_slug)
+    if exercise_type in GrammarExercise.ExerciseType.values:
+        exercises_qs = exercises_qs.filter(exercise_type=exercise_type)
+    else:
+        exercise_type = ""
+
+    exercises = list(exercises_qs)
+    solved_ids = set(
+        GrammarExerciseAttempt.objects.filter(
+            user=request.user, is_correct=True, exercise__in=exercises
+        ).values_list("exercise_id", flat=True)
+    )
+    latest_by_exercise = {}
+    for att in GrammarExerciseAttempt.objects.filter(
+        user=request.user, exercise__in=exercises
+    ).order_by("-attempted_at"):
+        latest_by_exercise.setdefault(att.exercise_id, att)
+
+    for ex in exercises:
+        ex.is_solved = ex.id in solved_ids
+        ex.latest_attempt = latest_by_exercise.get(ex.id)
+
+    categories = LessonCategory.objects.annotate(
+        ex_count=Count("grammar_exercises", filter=Q(grammar_exercises__is_published=True))
+    ).filter(ex_count__gt=0)
+
+    return render(
+        request,
+        "core/grammar_list.html",
+        {
+            "exercises": exercises,
+            "categories": categories,
+            "selected_category": category_slug,
+            "selected_type": exercise_type,
+            "exercise_types": GrammarExercise.ExerciseType.choices,
+            "solved_count": len(solved_ids),
+            "total_count": len(exercises),
+        },
+    )
+
+
+@login_required
+@require_POST
+def grammar_submit(request, slug):
+    _require_role(request, User.Role.LEARNER)
+    exercise = get_object_or_404(GrammarExercise, slug=slug, is_published=True)
+    submitted = " ".join((request.POST.get("submitted_answer") or "").split())
+    wants_json = "application/json" in request.headers.get("Accept", "")
+
+    if not submitted:
+        if wants_json:
+            return JsonResponse({"error": "Type an answer before checking."}, status=400)
+        messages.error(request, "Type an answer before checking.")
+        return redirect("core:grammar_list")
+
+    is_correct = _normalize_answer(submitted) == _normalize_answer(
+        exercise.correct_answer
+    )
+    GrammarExerciseAttempt.objects.create(
+        user=request.user,
+        exercise=exercise,
+        submitted_answer=submitted[:240],
+        is_correct=is_correct,
+    )
+
+    if wants_json:
+        solved_count = (
+            GrammarExerciseAttempt.objects.filter(
+                user=request.user, is_correct=True, exercise__is_published=True
+            )
+            .values("exercise_id")
+            .distinct()
+            .count()
+        )
+        total_count = GrammarExercise.objects.filter(is_published=True).count()
+        return JsonResponse(
+            {
+                "is_correct": is_correct,
+                "correct_answer": exercise.correct_answer,
+                "explanation": exercise.explanation,
+                "solved_count": solved_count,
+                "total_count": total_count,
+            }
+        )
+
+    if is_correct:
+        messages.success(request, f"Sakto! {exercise.explanation}")
+    else:
+        messages.error(
+            request,
+            f'Not quite. Expected "{exercise.correct_answer}". {exercise.explanation}',
+        )
+    return redirect("core:grammar_list")
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def learner_feedback(request):
+    _require_role(request, User.Role.LEARNER)
+    form = LearnerFeedbackForm(request.POST or None)
+    if request.method == "POST":
+        if form.is_valid():
+            feedback = form.save(commit=False)
+            feedback.submitted_by = request.user
+            feedback.save()
+            messages.success(
+                request,
+                "Salamat! Your feedback was sent to the Bisdak Basics team.",
+            )
+            return redirect("core:learner_feedback")
+        messages.error(request, "Please fix the highlighted errors before sending.")
+
+    submissions = LearnerFeedback.objects.filter(submitted_by=request.user).only(
+        "id", "subject", "topic", "message", "status", "created_at"
+    )
+    return render(
+        request,
+        "core/learner_feedback.html",
+        {"form": form, "submissions": submissions},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Admin Quiz Management
+# ---------------------------------------------------------------------------
+
+
+@login_required
+@require_safe
+def admin_quiz_list(request):
+    _require_role(request, User.Role.ADMIN)
+    query = (request.GET.get("q") or "").strip()
+    lesson_slug = (request.GET.get("lesson") or "").strip()
+    status_filter = (request.GET.get("status") or "").strip()
+
+    quizzes = (
+        Quiz.objects.select_related("lesson", "lesson__category")
+        .annotate(question_count=Count("questions"))
+        .order_by("lesson__position", "title")
+    )
+    total_count = quizzes.count()
+    if query:
+        quizzes = quizzes.filter(
+            Q(title__icontains=query)
+            | Q(description__icontains=query)
+            | Q(lesson__title__icontains=query)
+        )
+    if lesson_slug:
+        quizzes = quizzes.filter(lesson__slug=lesson_slug)
+    if status_filter == "published":
+        quizzes = quizzes.filter(is_published=True)
+    elif status_filter == "draft":
+        quizzes = quizzes.filter(is_published=False)
+
+    lessons = Lesson.objects.only("id", "title", "slug").order_by("position", "title")
+    return render(
+        request,
+        "core/admin_quiz_list.html",
+        {
+            "quizzes": quizzes,
+            "lessons": lessons,
+            "query": query,
+            "selected_lesson": lesson_slug,
+            "selected_status": status_filter,
+            "total_count": total_count,
+        },
+    )
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def admin_quiz_create(request):
+    _require_role(request, User.Role.ADMIN)
+    quiz = Quiz(created_by=request.user)
+    form = QuizForm(request.POST or None, instance=quiz)
+    question_formset = QuizQuestionFormSet(
+        request.POST or None, instance=quiz, prefix="questions"
+    )
+    if request.method == "POST":
+        if form.is_valid():
+            question_formset.instance = form.instance
+            if question_formset.is_valid():
+                try:
+                    with transaction.atomic():
+                        saved_quiz = form.save(commit=False)
+                        saved_quiz.created_by = request.user
+                        saved_quiz.save()
+                        question_formset.instance = saved_quiz
+                        question_formset.save()
+                except IntegrityError:
+                    form.add_error(None, "Could not save this quiz due to a conflicting record.")
+                    messages.error(request, "Please fix the highlighted errors before saving.")
+                else:
+                    messages.success(request, "Quiz created successfully.")
+                    return redirect("core:admin_quiz_list")
+            else:
+                messages.error(request, "Please fix the highlighted errors before saving.")
+        else:
+            messages.error(request, "Please fix the highlighted errors before saving.")
+    return render(
+        request,
+        "core/quiz_form.html",
+        {"form": form, "question_formset": question_formset, "heading": "Create quiz"},
+    )
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def admin_quiz_update(request, slug):
+    _require_role(request, User.Role.ADMIN)
+    quiz = get_object_or_404(Quiz, slug=slug)
+    form = QuizForm(request.POST or None, instance=quiz)
+    question_formset = QuizQuestionFormSet(
+        request.POST or None, instance=quiz, prefix="questions"
+    )
+    if request.method == "POST":
+        if form.is_valid() and question_formset.is_valid():
+            try:
+                with transaction.atomic():
+                    form.save()
+                    question_formset.save()
+            except IntegrityError:
+                form.add_error(None, "Could not update this quiz due to a conflicting record.")
+                messages.error(request, "Please fix the highlighted errors before saving.")
+            else:
+                messages.success(request, "Quiz updated successfully.")
+                return redirect("core:admin_quiz_list")
+        else:
+            messages.error(request, "Please fix the highlighted errors before saving.")
+    return render(
+        request,
+        "core/quiz_form.html",
+        {
+            "form": form,
+            "question_formset": question_formset,
+            "heading": f"Edit quiz · {quiz.title}",
+            "quiz": quiz,
+        },
+    )
+
+
+@login_required
+@require_POST
+def admin_quiz_delete(request, slug):
+    _require_role(request, User.Role.ADMIN)
+    quiz = get_object_or_404(Quiz, slug=slug)
+    quiz.delete()
+    messages.success(request, "Quiz deleted successfully.")
+    return redirect("core:admin_quiz_list")
+
+
+# ---------------------------------------------------------------------------
+# Admin Grammar Exercises
+# ---------------------------------------------------------------------------
+
+
+@login_required
+@require_safe
+def admin_grammar_list(request):
+    _require_role(request, User.Role.ADMIN)
+    query = (request.GET.get("q") or "").strip()
+    category_slug = (request.GET.get("category") or "").strip()
+    exercise_type = (request.GET.get("type") or "").strip()
+    status_filter = (request.GET.get("status") or "").strip()
+
+    exercises = GrammarExercise.objects.select_related("category", "lesson").order_by(
+        "position", "title"
+    )
+    total_count = exercises.count()
+    if query:
+        exercises = exercises.filter(
+            Q(title__icontains=query)
+            | Q(prompt__icontains=query)
+            | Q(correct_answer__icontains=query)
+        )
+    if category_slug:
+        exercises = exercises.filter(category__slug=category_slug)
+    if exercise_type in GrammarExercise.ExerciseType.values:
+        exercises = exercises.filter(exercise_type=exercise_type)
+    else:
+        exercise_type = ""
+    if status_filter == "published":
+        exercises = exercises.filter(is_published=True)
+    elif status_filter == "draft":
+        exercises = exercises.filter(is_published=False)
+
+    categories = LessonCategory.objects.only("id", "name", "slug").order_by("name")
+    return render(
+        request,
+        "core/admin_grammar_list.html",
+        {
+            "exercises": exercises,
+            "categories": categories,
+            "exercise_types": GrammarExercise.ExerciseType.choices,
+            "query": query,
+            "selected_category": category_slug,
+            "selected_type": exercise_type,
+            "selected_status": status_filter,
+            "total_count": total_count,
+        },
+    )
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def admin_grammar_create(request):
+    _require_role(request, User.Role.ADMIN)
+    form = GrammarExerciseForm(request.POST or None)
+    if request.method == "POST":
+        if form.is_valid():
+            exercise = form.save(commit=False)
+            exercise.created_by = request.user
+            exercise.save()
+            messages.success(request, "Grammar exercise created successfully.")
+            return redirect("core:admin_grammar_list")
+        messages.error(request, "Please fix the highlighted errors before saving.")
+    return render(
+        request,
+        "core/grammar_form.html",
+        {"form": form, "heading": "Create grammar exercise"},
+    )
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def admin_grammar_update(request, slug):
+    _require_role(request, User.Role.ADMIN)
+    exercise = get_object_or_404(GrammarExercise, slug=slug)
+    form = GrammarExerciseForm(request.POST or None, instance=exercise)
+    if request.method == "POST":
+        if form.is_valid():
+            form.save()
+            messages.success(request, "Grammar exercise updated successfully.")
+            return redirect("core:admin_grammar_list")
+        messages.error(request, "Please fix the highlighted errors before saving.")
+    return render(
+        request,
+        "core/grammar_form.html",
+        {
+            "form": form,
+            "heading": f"Edit exercise · {exercise.title}",
+            "exercise": exercise,
+        },
+    )
+
+
+@login_required
+@require_POST
+def admin_grammar_delete(request, slug):
+    _require_role(request, User.Role.ADMIN)
+    exercise = get_object_or_404(GrammarExercise, slug=slug)
+    exercise.delete()
+    messages.success(request, "Grammar exercise deleted successfully.")
+    return redirect("core:admin_grammar_list")
+
+
+# ---------------------------------------------------------------------------
+# Admin Learner Accounts Management
+# ---------------------------------------------------------------------------
+
+
+@login_required
+@require_safe
+def admin_learner_list(request):
+    _require_role(request, User.Role.ADMIN)
+    query = (request.GET.get("q") or "").strip()
+    status_filter = (request.GET.get("status") or "").strip()
+
+    latest_quiz_subquery = (
+        QuizAttempt.objects.filter(user_id=OuterRef("pk"))
+        .order_by("-completed_at")
+        .values("score")[:1]
+    )
+    learners = (
+        User.objects.filter(role=User.Role.LEARNER)
+        .annotate(
+            completed_lessons_count=Count(
+                "lesson_progress",
+                filter=Q(lesson_progress__completed_at__isnull=False),
+                distinct=True,
+            ),
+            recent_quiz_score=Subquery(latest_quiz_subquery),
+        )
+        .order_by("-date_joined", "username")
+    )
+    total_count = learners.count()
+    if query:
+        learners = learners.filter(
+            Q(username__icontains=query)
+            | Q(first_name__icontains=query)
+            | Q(last_name__icontains=query)
+            | Q(email__icontains=query)
+        )
+    if status_filter == "active":
+        learners = learners.filter(is_active=True)
+    elif status_filter == "inactive":
+        learners = learners.filter(is_active=False)
+
+    page_obj = Paginator(learners, 25).get_page(request.GET.get("page"))
+    return render(
+        request,
+        "core/admin_learner_list.html",
+        {
+            "learners": page_obj.object_list,
+            "page_obj": page_obj,
+            "query": query,
+            "selected_status": status_filter,
+            "total_count": total_count,
+        },
+    )
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def admin_learner_create(request):
+    _require_role(request, User.Role.ADMIN)
+    form = AdminLearnerCreateForm(request.POST or None)
+    if request.method == "POST":
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    form.save()
+            except IntegrityError:
+                form.add_error(
+                    None, "That username or email is already registered."
+                )
+                messages.error(request, "Please fix the highlighted errors before saving.")
+            else:
+                messages.success(request, "Learner account created successfully.")
+                return redirect("core:admin_learner_list")
+        else:
+            messages.error(request, "Please fix the highlighted errors before saving.")
+    return render(
+        request,
+        "core/admin_learner_form.html",
+        {"form": form, "heading": "Create learner account"},
+    )
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def admin_learner_update(request, learner_id):
+    _require_role(request, User.Role.ADMIN)
+    learner = get_object_or_404(User, pk=learner_id, role=User.Role.LEARNER)
+    form = AdminLearnerUpdateForm(request.POST or None, learner=learner)
+    if request.method == "POST":
+        if form.is_valid():
+            try:
+                with transaction.atomic():
+                    form.save()
+            except IntegrityError:
+                form.add_error(
+                    None, "That username or email is already registered."
+                )
+                messages.error(request, "Please fix the highlighted errors before saving.")
+            else:
+                messages.success(request, "Learner account updated successfully.")
+                return redirect("core:admin_learner_list")
+        else:
+            messages.error(request, "Please fix the highlighted errors before saving.")
+
+    completed_count = LessonProgress.objects.filter(
+        user=learner, completed_at__isnull=False
+    ).count()
+    latest_quiz = (
+        QuizAttempt.objects.filter(user=learner)
+        .only("score", "completed_at")
+        .order_by("-completed_at")
+        .first()
+    )
+    return render(
+        request,
+        "core/admin_learner_form.html",
+        {
+            "form": form,
+            "learner": learner,
+            "heading": f"Learner details · {learner.get_full_name() or learner.username}",
+            "completed_count": completed_count,
+            "latest_quiz": latest_quiz,
+        },
+    )
+
+
+# ---------------------------------------------------------------------------
+# Admin Feedback Queue
+# ---------------------------------------------------------------------------
+
+
+@login_required
+@require_safe
+def admin_feedback_list(request):
+    _require_role(request, User.Role.ADMIN)
+    status = request.GET.get("status", LearnerFeedback.Status.OPEN)
+    if status != "ALL" and status not in LearnerFeedback.Status.values:
+        status = LearnerFeedback.Status.OPEN
+    topic = (request.GET.get("topic") or "").strip()
+
+    feedback_items = LearnerFeedback.objects.select_related(
+        "submitted_by", "reviewed_by"
+    ).order_by("-created_at")
+    if status != "ALL":
+        feedback_items = feedback_items.filter(status=status)
+    if topic in LearnerFeedback.Topic.values:
+        feedback_items = feedback_items.filter(topic=topic)
+    else:
+        topic = ""
+
+    return render(
+        request,
+        "core/admin_feedback_list.html",
+        {
+            "feedback_items": feedback_items,
+            "selected_status": status,
+            "selected_topic": topic,
+            "topic_choices": LearnerFeedback.Topic.choices,
+            "pending_requests_count": PhraseRequest.objects.filter(
+                status=PhraseRequest.Status.PENDING
+            ).count(),
+            "open_feedback_count": LearnerFeedback.objects.filter(
+                status=LearnerFeedback.Status.OPEN
+            ).count(),
+        },
+    )
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def admin_feedback_review(request, feedback_id):
+    _require_role(request, User.Role.ADMIN)
+    feedback = get_object_or_404(
+        LearnerFeedback.objects.select_related("submitted_by"), pk=feedback_id
+    )
+    form = FeedbackReviewForm(request.POST or None, instance=feedback)
+    if request.method == "POST":
+        if form.is_valid():
+            updated = form.save(commit=False)
+            updated.reviewed_by = request.user
+            updated.reviewed_at = timezone.now()
+            updated.save()
+            messages.success(request, "Feedback review saved.")
+            return redirect("core:admin_feedback_list")
+        messages.error(request, "Please fix the highlighted errors before saving.")
+    return render(
+        request,
+        "core/admin_feedback_review.html",
+        {"feedback": feedback, "form": form},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Admin Reports & CSV Export
+# ---------------------------------------------------------------------------
+
+
+def _build_report_data(period="all", category_slug=""):
+    now = timezone.now()
+    days_map = {"7d": 7, "30d": 30, "90d": 90}
+    cutoff = (
+        now - timezone.timedelta(days=days_map[period])
+        if period in days_map
+        else None
+    )
+
+    lessons_qs = Lesson.objects.filter(is_published=True).select_related("category")
+    if category_slug:
+        lessons_qs = lessons_qs.filter(category__slug=category_slug)
+    lessons = list(lessons_qs.order_by("position", "id"))
+
+    progress_qs = LessonProgress.objects.filter(
+        lesson__in=lessons, completed_at__isnull=False
+    )
+    if cutoff:
+        progress_qs = progress_qs.filter(completed_at__gte=cutoff)
+
+    quiz_attempts_qs = QuizAttempt.objects.filter(quiz__lesson__in=lessons)
+    if cutoff:
+        quiz_attempts_qs = quiz_attempts_qs.filter(completed_at__gte=cutoff)
+
+    lesson_rows = []
+    total_started = 0
+    total_completed = 0
+    for lesson in lessons:
+        completed = progress_qs.filter(lesson=lesson).count()
+        started_users = set(
+            LessonProgress.objects.filter(lesson=lesson).values_list("user_id", flat=True)
+        )
+        started_users.update(
+            PhrasePractice.objects.filter(phrase__lesson=lesson).values_list(
+                "user_id", flat=True
+            )
+        )
+        started_users.update(
+            QuizAttempt.objects.filter(quiz__lesson=lesson).values_list(
+                "user_id", flat=True
+            )
+        )
+        started = max(len(started_users), completed)
+        completion_rate = round(completed / started * 100) if started else 0
+        total_started += started
+        total_completed += completed
+
+        lesson_quiz_attempts = quiz_attempts_qs.filter(quiz__lesson=lesson)
+        avg_quiz = lesson_quiz_attempts.aggregate(avg=Avg("score"))["avg"]
+        attempt_count = lesson_quiz_attempts.count()
+        if avg_quiz is None:
+            cp_qs = LessonAttempt.objects.filter(lesson=lesson)
+            if cutoff:
+                cp_qs = cp_qs.filter(attempted_at__gte=cutoff)
+            avg_quiz = cp_qs.aggregate(avg=Avg("score"))["avg"]
+            attempt_count = cp_qs.count()
+
+        lesson_rows.append(
+            {
+                "title": lesson.title,
+                "category": lesson.category.name,
+                "started": started,
+                "completed": completed,
+                "completion_rate": completion_rate,
+                "quiz_avg": round(avg_quiz) if avg_quiz is not None else 0,
+                "quiz_has_data": avg_quiz is not None,
+                "quiz_attempts": attempt_count,
+            }
+        )
+
+    overall_completion = (
+        round(total_completed / total_started * 100) if total_started else 0
+    )
+    overall_quiz_avg = quiz_attempts_qs.aggregate(avg=Avg("score"))["avg"]
+    total_quiz_attempts = quiz_attempts_qs.count()
+    passed_quiz_attempts = quiz_attempts_qs.filter(passed=True).count()
+    if overall_quiz_avg is None:
+        cp_all = LessonAttempt.objects.filter(lesson__in=lessons)
+        if cutoff:
+            cp_all = cp_all.filter(attempted_at__gte=cutoff)
+        overall_quiz_avg = cp_all.aggregate(avg=Avg("score"))["avg"]
+        total_quiz_attempts = cp_all.count()
+        passed_quiz_attempts = cp_all.filter(is_correct=True).count()
+
+    grammar_qs = GrammarExerciseAttempt.objects.all()
+    if cutoff:
+        grammar_qs = grammar_qs.filter(attempted_at__gte=cutoff)
+    grammar_total = grammar_qs.count()
+    grammar_correct = grammar_qs.filter(is_correct=True).count()
+    grammar_accuracy = (
+        round(grammar_correct / grammar_total * 100) if grammar_total else None
+    )
+
+    lowest_lesson = min(
+        lesson_rows, key=lambda r: r["completion_rate"], default=None
+    )
+    if lowest_lesson and lowest_lesson["started"] > 0:
+        focus_message = (
+            f'{lowest_lesson["title"]} currently has {lowest_lesson["completion_rate"]}% '
+            f'completion ({lowest_lesson["completed"]} of {lowest_lesson["started"]} started learners). '
+            "Review its phrases and quiz checkpoints to support learners."
+        )
+    elif lesson_rows:
+        focus_message = (
+            "Learners have not started these lessons in this period yet. "
+            "Verify published lessons and share the learning path."
+        )
+    else:
+        focus_message = "No published lessons match the selected filter."
+
+    return {
+        "period": period,
+        "category_slug": category_slug,
+        "lesson_rows": lesson_rows,
+        "overall_completion": overall_completion,
+        "total_started": total_started,
+        "total_completed": total_completed,
+        "overall_quiz_avg": round(overall_quiz_avg) if overall_quiz_avg is not None else None,
+        "total_quiz_attempts": total_quiz_attempts,
+        "quiz_pass_rate": (
+            round(passed_quiz_attempts / total_quiz_attempts * 100)
+            if total_quiz_attempts
+            else None
+        ),
+        "grammar_total": grammar_total,
+        "grammar_accuracy": grammar_accuracy,
+        "learner_count": User.objects.filter(role=User.Role.LEARNER).count(),
+        "phrase_count": Phrase.objects.filter(is_published=True).count(),
+        "pending_requests_count": PhraseRequest.objects.filter(
+            status=PhraseRequest.Status.PENDING
+        ).count(),
+        "open_feedback_count": LearnerFeedback.objects.filter(
+            status=LearnerFeedback.Status.OPEN
+        ).count(),
+        "focus_message": focus_message,
+    }
+
+
+@login_required
+@require_safe
+def admin_reports(request):
+    _require_role(request, User.Role.ADMIN)
+    period = request.GET.get("period", "all")
+    if period not in {"7d", "30d", "90d", "all"}:
+        period = "all"
+    category_slug = (request.GET.get("category") or "").strip()
+
+    report = _build_report_data(period=period, category_slug=category_slug)
+    categories = LessonCategory.objects.only("id", "name", "slug").order_by("name")
+    return render(
+        request,
+        "core/admin_reports.html",
+        {
+            "report": report,
+            "categories": categories,
+            "periods": (
+                ("all", "All time"),
+                ("7d", "Last 7 days"),
+                ("30d", "Last 30 days"),
+                ("90d", "Last 90 days"),
+            ),
+        },
+    )
+
+
+@login_required
+@require_safe
+def admin_reports_export(request):
+    _require_role(request, User.Role.ADMIN)
+    period = request.GET.get("period", "all")
+    if period not in {"7d", "30d", "90d", "all"}:
+        period = "all"
+    category_slug = (request.GET.get("category") or "").strip()
+    report = _build_report_data(period=period, category_slug=category_slug)
+
+    today_str = timezone.localdate().isoformat()
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = (
+        f'attachment; filename="bisdak-basics-report-{today_str}.csv"'
+    )
+    writer = csv.writer(response)
+    writer.writerow(
+        [
+            "Lesson",
+            "Category",
+            "Started Learners",
+            "Completed Learners",
+            "Completion Rate (%)",
+            "Quiz Average (%)",
+            "Quiz Attempts",
+        ]
+    )
+    for row in report["lesson_rows"]:
+        writer.writerow(
+            [
+                _csv_safe(row["title"]),
+                _csv_safe(row["category"]),
+                row["started"],
+                row["completed"],
+                row["completion_rate"],
+                row["quiz_avg"] if row["quiz_has_data"] else "",
+                row["quiz_attempts"],
+            ]
+        )
+    writer.writerow([])
+    writer.writerow(["Summary Metric", "Value"])
+    writer.writerow(["Period", period])
+    writer.writerow(["Registered Learners", report["learner_count"]])
+    writer.writerow(["Overall Lesson Completion (%)", report["overall_completion"]])
+    writer.writerow(
+        [
+            "Overall Quiz Average (%)",
+            report["overall_quiz_avg"] if report["overall_quiz_avg"] is not None else "",
+        ]
+    )
+    writer.writerow(["Total Quiz Attempts", report["total_quiz_attempts"]])
+    writer.writerow(["Published Phrases", report["phrase_count"]])
+    writer.writerow(["Pending Phrase Requests", report["pending_requests_count"]])
+    writer.writerow(["Open Feedback", report["open_feedback_count"]])
+    return response

@@ -1,0 +1,58 @@
+{% extends "core/_admin_shell.html" %}
+{% block title %}Manage quizzes | Bisdak Basics{% endblock %}
+
+{% block admin_content %}
+<header class="admin-page-head">
+  <div>
+    <p class="lessons-eyebrow">Administration / Quiz management</p>
+    <h1>Manage quizzes</h1>
+    <p class="lessons-intro">Create gentle multi-question checkpoints linked to situational lessons.</p>
+  </div>
+  <a class="lessons-button lessons-button--primary" href="{% url 'core:admin_quiz_create' %}">+ New quiz</a>
+</header>
+
+<form class="admin-filter-bar" method="get">
+  <label class="visually-hidden" for="quiz-search">Search quizzes</label>
+  <input id="quiz-search" type="search" name="q" value="{{ query }}" placeholder="Search quiz title or lesson">
+  <select name="lesson" aria-label="Filter by lesson">
+    <option value="">All lessons</option>
+    {% for l in lessons %}
+      <option value="{{ l.slug }}"{% if selected_lesson == l.slug %} selected{% endif %}>{{ l.title }}</option>
+    {% endfor %}
+  </select>
+  <select name="status" aria-label="Filter by status">
+    <option value="">All statuses</option>
+    <option value="published"{% if selected_status == 'published' %} selected{% endif %}>Published</option>
+    <option value="draft"{% if selected_status == 'draft' %} selected{% endif %}>Draft</option>
+  </select>
+  <button class="lessons-button lessons-button--outline" type="submit">Filter</button>
+  {% if query or selected_lesson or selected_status %}
+    <a class="text-button" href="{% url 'core:admin_quiz_list' %}">Clear</a>
+  {% endif %}
+</form>
+
+<p class="admin-record-count">Showing {{ quizzes|length }} of {{ total_count }} quiz{{ total_count|pluralize:"zes" }}</p>
+
+<div class="admin-table-card">
+  {% for quiz in quizzes %}
+    <article class="admin-record-row">
+      <div>
+        <h2>{{ quiz.title }}</h2>
+        <p>{{ quiz.lesson.title }} · {{ quiz.question_count }} question{{ quiz.question_count|pluralize }} · Pass {{ quiz.pass_score }}% · +{{ quiz.xp_reward }} XP</p>
+      </div>
+      <div class="admin-record-row__right">
+        <span class="status-pill {% if quiz.is_published %}status-pill--success{% else %}status-pill--info{% endif %}">
+          {% if quiz.is_published %}Published{% else %}Draft{% endif %}
+        </span>
+        <a class="button button--outline" href="{% url 'core:admin_quiz_update' quiz.slug %}">Edit</a>
+        <form method="post" action="{% url 'core:admin_quiz_delete' quiz.slug %}" data-confirm="Delete quiz &quot;{{ quiz.title }}&quot; and its learner attempts?">
+          {% csrf_token %}
+          <button class="button button--danger" type="submit">Delete</button>
+        </form>
+      </div>
+    </article>
+  {% empty %}
+    <p class="lessons-empty">No quizzes match your current filters.</p>
+  {% endfor %}
+</div>
+{% endblock %}

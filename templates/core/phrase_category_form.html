@@ -1,8 +1,7 @@
-{% extends "base.html" %}
+{% extends "core/_admin_shell.html" %}
 {% block title %}{{ heading }} | Bisdak Basics{% endblock %}
-{% block body_class %}lessons-page{% endblock %}
-{% block content %}
-<main class="simple-content" id="main-content">
+{% block admin_content %}
+<div class="simple-content">
   <a href="{% url 'core:admin_phrase_categories' %}">← Categories</a>
   <h1>{{ heading }}</h1>
   <form method="post" class="simple-form" novalidate>
@@ -19,5 +18,5 @@
     {% endfor %}
     <button class="lessons-button lessons-button--primary" type="submit">Save category</button>
   </form>
-</main>
+</div>
 {% endblock %}

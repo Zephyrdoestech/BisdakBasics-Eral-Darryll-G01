@@ -1,0 +1,58 @@
+{% extends "core/_admin_shell.html" %}
+{% block title %}{{ heading }} | Bisdak Basics{% endblock %}
+
+{% block admin_content %}
+<a class="lessons-back" href="{% url 'core:admin_quiz_list' %}">← Back to Manage quizzes</a>
+<p class="lessons-eyebrow">Administration / Quiz editor</p>
+<h1>{{ heading }}</h1>
+<p class="lessons-intro">Each question has 4 answer options (A–D) and one correct answer. Publish only after reviewing translations.</p>
+
+<form method="post" class="admin-editor-form" novalidate>
+  {% csrf_token %}
+  {% if form.non_field_errors %}<div class="form-errors" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+
+  <section class="simple-card admin-form-section">
+    <h2>Quiz details</h2>
+    <div class="admin-form-grid">
+      {% for field in form %}
+        <div class="form-field{% if field.errors %} form-field--error{% endif %}">
+          <label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <span aria-hidden="true">*</span>{% endif %}</label>
+          {{ field }}
+          {% if field.errors %}<div class="field-error" role="alert">{{ field.errors }}</div>{% endif %}
+        </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="simple-card admin-form-section">
+    <h2>Questions</h2>
+    {{ question_formset.management_form }}
+    {% if question_formset.non_form_errors %}
+      <div class="form-errors" role="alert">{{ question_formset.non_form_errors }}</div>
+    {% endif %}
+    <div class="formset-stack">
+      {% for qform in question_formset %}
+        <fieldset class="formset-card">
+          <legend>Question {{ forloop.counter }}</legend>
+          {% for hidden in qform.hidden_fields %}{{ hidden }}{% endfor %}
+          {% if qform.non_field_errors %}<div class="form-errors" role="alert">{{ qform.non_field_errors }}</div>{% endif %}
+          <div class="admin-form-grid">
+            {% for field in qform.visible_fields %}
+              <div class="form-field{% if field.errors %} form-field--error{% endif %}">
+                <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                {{ field }}
+                {% if field.errors %}<div class="field-error" role="alert">{{ field.errors }}</div>{% endif %}
+              </div>
+            {% endfor %}
+          </div>
+        </fieldset>
+      {% endfor %}
+    </div>
+  </section>
+
+  <div class="admin-form-actions">
+    <button class="lessons-button lessons-button--primary" type="submit">Save quiz</button>
+    <a class="lessons-button lessons-button--outline" href="{% url 'core:admin_quiz_list' %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

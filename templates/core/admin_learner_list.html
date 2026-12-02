@@ -1,0 +1,56 @@
+{% extends "core/_admin_shell.html" %}
+{% block title %}Learner accounts | Bisdak Basics{% endblock %}
+
+{% block admin_content %}
+<header class="admin-page-head">
+  <div>
+    <p class="lessons-eyebrow">Administration / Learner management</p>
+    <h1>Learner accounts</h1>
+    <p class="lessons-intro">Support learners while keeping account details private. Administrative access is managed separately.</p>
+  </div>
+  <a class="lessons-button lessons-button--primary" href="{% url 'core:admin_learner_create' %}">+ New learner</a>
+</header>
+
+<form class="admin-filter-bar" method="get">
+  <label class="visually-hidden" for="learner-search">Search learners</label>
+  <input id="learner-search" type="search" name="q" value="{{ query }}" placeholder="Search name, username, or email">
+  <select name="status" aria-label="Filter by account status">
+    <option value="">All accounts</option>
+    <option value="active"{% if selected_status == 'active' %} selected{% endif %}>Active</option>
+    <option value="inactive"{% if selected_status == 'inactive' %} selected{% endif %}>Inactive</option>
+  </select>
+  <button class="lessons-button lessons-button--outline" type="submit">Filter</button>
+  {% if query or selected_status %}
+    <a class="text-button" href="{% url 'core:admin_learner_list' %}">Clear</a>
+  {% endif %}
+</form>
+
+<p class="admin-record-count">Showing {{ learners|length }} of {{ total_count }} learner{{ total_count|pluralize }}</p>
+
+<div class="admin-table-card">
+  {% for learner in learners %}
+    <article class="admin-record-row">
+      <div>
+        <h2>{{ learner.get_full_name|default:learner.username }} <small>@{{ learner.username }}</small></h2>
+        <p>{{ learner.email }} · {{ learner.completed_lessons_count }} lesson{{ learner.completed_lessons_count|pluralize }} completed · Recent quiz: {% if learner.recent_quiz_score is not None %}{{ learner.recent_quiz_score }}%{% else %}—{% endif %}</p>
+      </div>
+      <div class="admin-record-row__right">
+        <span class="status-pill {% if learner.is_active %}status-pill--success{% else %}status-pill--danger{% endif %}">
+          {% if learner.is_active %}Active{% else %}Inactive{% endif %}
+        </span>
+        <a class="button button--outline" href="{% url 'core:admin_learner_update' learner.id %}">Manage</a>
+      </div>
+    </article>
+  {% empty %}
+    <p class="lessons-empty">No learner accounts match your search.</p>
+  {% endfor %}
+</div>
+
+{% if page_obj.has_other_pages %}
+  <nav class="phrase-pagination" aria-label="Learner pages">
+    {% if page_obj.has_previous %}<a href="?page={{ page_obj.previous_page_number }}{% if query %}&amp;q={{ query|urlencode }}{% endif %}{% if selected_status %}&amp;status={{ selected_status }}{% endif %}">Previous</a>{% endif %}
+    <span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+    {% if page_obj.has_next %}<a href="?page={{ page_obj.next_page_number }}{% if query %}&amp;q={{ query|urlencode }}{% endif %}{% if selected_status %}&amp;status={{ selected_status }}{% endif %}">Next</a>{% endif %}
+  </nav>
+{% endif %}
+{% endblock %}

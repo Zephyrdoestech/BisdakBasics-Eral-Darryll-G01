@@ -13,6 +13,9 @@ from django.urls import reverse
 from accounts.forms import ProfileForm
 from accounts.models import Profile, User
 from .models import (
+    GrammarExercise,
+    GrammarExerciseAttempt,
+    LearnerFeedback,
     Lesson,
     LessonAttempt,
     LessonCategory,
@@ -22,6 +25,10 @@ from .models import (
     PhraseCategory,
     PhrasePractice,
     PhraseRequest,
+    Quiz,
+    QuizAnswer,
+    QuizAttempt,
+    QuizQuestion,
 )
 from .storage import SupabaseAudioStorage
 from .views import _calculate_streak_days, _delete_audio_files, _extract_daily_goal_minutes
@@ -1046,3 +1053,474 @@ class SequentialLearningPathTests(CoreHardeningBaseTestCase):
         self.assertEqual(second_ok.status_code, 200)
         self.assertEqual(second_ok.json()["practiced_count"], 2)
 
+
+
+@override_settings(STORAGES=TEST_STORAGES)
+class LearnerQuizFlowTests(CoreHardeningBaseTestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.quiz_unlocked = Quiz.objects.create(
+            lesson=cls.published_lesson,
+            title="Jeepney Checkpoint Quiz",
+            description="Check your jeepney phrases.",
+            pass_score=70,
+            xp_reward=25,
+            is_published=True,
+            created_by=cls.admin_user,
+        )
+        cls.q1 = QuizQuestion.objects.create(
+            quiz=cls.quiz_unlocked,
+            prompt="What does Lugar lang! mean?",
+            option_a="Please pull over!",
+            option_b="Good morning!",
+            option_c="How much?",
+            option_d="Water please",
+            correct_answer="A",
+            explanation="Say Lugar lang! to ask the driver to stop.",
+            position=1,
+        )
+        cls.q2 = QuizQuestion.objects.create(
+            quiz=cls.quiz_unlocked,
+            prompt="How do you say fare?",
+            option_a="Tubig",
+            option_b="Plite",
+            option_c="Salamat",
+            option_d="Buntag",
+            correct_answer="B",
+            explanation="Plite refers to your jeepney fare.",
+            position=2,
+        )
+        cls.quiz_locked = Quiz.objects.create(
+            lesson=cls.second_lesson,
+            title="Locked Second Quiz",
+            pass_score=70,
+            xp_reward=25,
+            is_published=True,
+            created_by=cls.admin_user,
+        )
+        QuizQuestion.objects.create(
+            quiz=cls.quiz_locked,
+            prompt="Sample locked question",
+            option_a="One",
+            option_b="Two",
+            option_c="Three",
+            option_d="Four",
+            correct_answer="A",
+            position=1,
+        )
+
+    def test_quiz_list_and_locked_quiz_redirect(self):
+        self.client.force_login(self.learner_a)
+        list_resp = self.client.get(reverse("core:quiz_list"))
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertContains(list_resp, "Jeepney Checkpoint Quiz")
+        self.assertContains(list_resp, "Locked Second Quiz")
+
+        locked_resp = self.client.get(
+            reverse("core:quiz_take", args=[self.quiz_locked.slug]),
+            follow=True,
+        )
+        self.assertRedirects(locked_resp, reverse("core:quiz_list"))
+        self.assertTrue(
+            any("unlock" in str(m).lower() for m in get_messages(locked_resp.wsgi_request))
+        )
+
+    def test_incomplete_quiz_submission_preserves_choices_and_creates_no_attempt(self):
+        self.client.force_login(self.learner_a)
+        resp = self.client.post(
+            reverse("core:quiz_take", args=[self.quiz_unlocked.slug]),
+            {f"question_{self.q1.id}": "A"},
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(QuizAttempt.objects.filter(user=self.learner_a).count(), 0)
+        self.assertContains(resp, f'name="question_{self.q1.id}" value="A" checked')
+
+    def test_passing_quiz_awards_xp_once_completes_lesson_and_isolates_results(self):
+        self.client.force_login(self.learner_a)
+        resp = self.client.post(
+            reverse("core:quiz_take", args=[self.quiz_unlocked.slug]),
+            {
+                f"question_{self.q1.id}": "A",
+                f"question_{self.q2.id}": "B",
+            },
+        )
+        attempt = QuizAttempt.objects.get(user=self.learner_a, quiz=self.quiz_unlocked)
+        self.assertRedirects(
+            resp,
+            reverse("core:quiz_result", args=[self.quiz_unlocked.slug, attempt.id]),
+        )
+        self.assertEqual(attempt.score, 100)
+        self.assertTrue(attempt.passed)
+        self.assertEqual(attempt.xp_awarded, 25)
+        self.assertEqual(QuizAnswer.objects.filter(attempt=attempt).count(), 2)
+        self.assertTrue(
+            LessonProgress.objects.filter(
+                user=self.learner_a,
+                lesson=self.published_lesson,
+                completed_at__isnull=False,
+            ).exists()
+        )
+
+        # Retaking awards 0 bonus XP
+        self.client.post(
+            reverse("core:quiz_take", args=[self.quiz_unlocked.slug]),
+            {
+                f"question_{self.q1.id}": "A",
+                f"question_{self.q2.id}": "C",
+            },
+        )
+        retake = (
+            QuizAttempt.objects.filter(user=self.learner_a, quiz=self.quiz_unlocked)
+            .order_by("-completed_at")
+            .first()
+        )
+        self.assertEqual(retake.score, 50)
+        self.assertFalse(retake.passed)
+        self.assertEqual(retake.xp_awarded, 0)
+
+        result_resp = self.client.get(
+            reverse("core:quiz_result", args=[self.quiz_unlocked.slug, retake.id])
+        )
+        self.assertEqual(result_resp.status_code, 200)
+        self.assertContains(result_resp, "Plite refers to your jeepney fare.")
+
+        # Learner B cannot view Learner A's quiz result
+        self.client.force_login(self.learner_b)
+        other_resp = self.client.get(
+            reverse("core:quiz_result", args=[self.quiz_unlocked.slug, attempt.id])
+        )
+        self.assertEqual(other_resp.status_code, 404)
+
+
+@override_settings(STORAGES=TEST_STORAGES)
+class LearnerGrammarAndFeedbackTests(CoreHardeningBaseTestCase):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.grammar_ex = GrammarExercise.objects.create(
+            title="Polite fare request",
+            category=cls.lesson_category,
+            lesson=cls.published_lesson,
+            exercise_type=GrammarExercise.ExerciseType.COMPLETE_PHRASE,
+            difficulty=Lesson.Difficulty.BEGINNER,
+            prompt='Complete: "Plite, ______."',
+            correct_answer="palihog",
+            explanation="Palihog means please.",
+            position=1,
+            is_published=True,
+            created_by=cls.admin_user,
+        )
+
+    def test_grammar_list_and_submit_json_and_form(self):
+        self.client.force_login(self.learner_a)
+        list_resp = self.client.get(
+            reverse("core:grammar_list"),
+            {"category": self.lesson_category.slug, "type": "COMPLETE_PHRASE"},
+        )
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertContains(list_resp, "Polite fare request")
+
+        # Case + punctuation normalized match via AJAX JSON
+        json_resp = self.client.post(
+            reverse("core:grammar_submit", args=[self.grammar_ex.slug]),
+            {"submitted_answer": "  PALIHOG! "},
+            HTTP_ACCEPT="application/json",
+        )
+        self.assertEqual(json_resp.status_code, 200)
+        payload = json_resp.json()
+        self.assertTrue(payload["is_correct"])
+        self.assertEqual(payload["explanation"], "Palihog means please.")
+
+        # Wrong answer via standard POST
+        wrong_resp = self.client.post(
+            reverse("core:grammar_submit", args=[self.grammar_ex.slug]),
+            {"submitted_answer": "salamat"},
+            follow=True,
+        )
+        self.assertRedirects(wrong_resp, reverse("core:grammar_list"))
+        self.assertEqual(
+            GrammarExerciseAttempt.objects.filter(
+                user=self.learner_a, exercise=self.grammar_ex
+            ).count(),
+            2,
+        )
+
+    def test_learner_feedback_submission_hides_internal_note(self):
+        self.client.force_login(self.learner_a)
+        resp = self.client.post(
+            reverse("core:learner_feedback"),
+            {
+                "subject": "Audio speed option",
+                "topic": LearnerFeedback.Topic.LISTENING,
+                "message": "A slower playback speed would help.",
+            },
+            follow=True,
+        )
+        self.assertRedirects(resp, reverse("core:learner_feedback"))
+        fb = LearnerFeedback.objects.get(submitted_by=self.learner_a)
+        fb.internal_note = "SECRET_TEAM_ONLY_NOTE"
+        fb.save()
+
+        page = self.client.get(reverse("core:learner_feedback"))
+        self.assertContains(page, "Audio speed option")
+        self.assertNotContains(page, "SECRET_TEAM_ONLY_NOTE")
+
+
+@override_settings(STORAGES=TEST_STORAGES)
+class AdminWorkspaceAndCrudTests(CoreHardeningBaseTestCase):
+    def test_admin_dashboard_and_list_filters(self):
+        self.client.force_login(self.admin_user)
+        dash = self.client.get(reverse("core:admin_dashboard"))
+        self.assertEqual(dash.status_code, 200)
+        self.assertContains(dash, "Lesson completion by topic")
+        self.assertContains(dash, "Recent workspace activity")
+
+        lessons_filtered = self.client.get(
+            reverse("core:admin_lesson_list"),
+            {"q": "Jeepney", "status": "published"},
+        )
+        self.assertEqual(lessons_filtered.status_code, 200)
+        self.assertContains(lessons_filtered, "Riding a Jeepney")
+
+        phrases_filtered = self.client.get(
+            reverse("core:admin_phrase_list"),
+            {"q": "Maayong", "status": "published"},
+        )
+        self.assertEqual(phrases_filtered.status_code, 200)
+
+    def test_admin_quiz_crud_and_publish_validation(self):
+        self.client.force_login(self.admin_user)
+        # Reject publishing quiz with 0 questions
+        invalid = self.client.post(
+            reverse("core:admin_quiz_create"),
+            {
+                "lesson": self.published_lesson.id,
+                "title": "Empty Published Quiz",
+                "pass_score": 70,
+                "xp_reward": 20,
+                "is_published": "on",
+                "questions-TOTAL_FORMS": "1",
+                "questions-INITIAL_FORMS": "0",
+                "questions-MIN_NUM_FORMS": "0",
+                "questions-MAX_NUM_FORMS": "20",
+            },
+        )
+        self.assertEqual(invalid.status_code, 200)
+        self.assertFalse(Quiz.objects.filter(title="Empty Published Quiz").exists())
+
+        # Valid create with 1 question
+        created = self.client.post(
+            reverse("core:admin_quiz_create"),
+            {
+                "lesson": self.published_lesson.id,
+                "title": "Valid Admin Quiz",
+                "description": "Created in test.",
+                "pass_score": 75,
+                "xp_reward": 30,
+                "is_published": "on",
+                "questions-TOTAL_FORMS": "1",
+                "questions-INITIAL_FORMS": "0",
+                "questions-MIN_NUM_FORMS": "0",
+                "questions-MAX_NUM_FORMS": "20",
+                "questions-0-prompt": "What is Tubig?",
+                "questions-0-option_a": "Water",
+                "questions-0-option_b": "Rice",
+                "questions-0-option_c": "Fish",
+                "questions-0-option_d": "Bread",
+                "questions-0-correct_answer": "A",
+                "questions-0-explanation": "Tubig means water.",
+                "questions-0-position": "1",
+            },
+        )
+        quiz = Quiz.objects.get(title="Valid Admin Quiz")
+        self.assertRedirects(created, reverse("core:admin_quiz_list"))
+        self.assertEqual(quiz.questions.count(), 1)
+
+        # Update & delete
+        q_obj = quiz.questions.first()
+        upd = self.client.post(
+            reverse("core:admin_quiz_update", args=[quiz.slug]),
+            {
+                "lesson": self.published_lesson.id,
+                "title": "Updated Admin Quiz",
+                "description": "Updated.",
+                "pass_score": 80,
+                "xp_reward": 35,
+                "is_published": "on",
+                "questions-TOTAL_FORMS": "1",
+                "questions-INITIAL_FORMS": "1",
+                "questions-MIN_NUM_FORMS": "0",
+                "questions-MAX_NUM_FORMS": "20",
+                "questions-0-id": q_obj.id,
+                "questions-0-quiz": quiz.id,
+                "questions-0-prompt": "What is Tubig?",
+                "questions-0-option_a": "Water",
+                "questions-0-option_b": "Rice",
+                "questions-0-option_c": "Fish",
+                "questions-0-option_d": "Bread",
+                "questions-0-correct_answer": "A",
+                "questions-0-explanation": "Tubig means water.",
+                "questions-0-position": "1",
+            },
+        )
+        self.assertRedirects(upd, reverse("core:admin_quiz_list"))
+        quiz.refresh_from_db()
+        self.assertEqual(quiz.title, "Updated Admin Quiz")
+
+        dele = self.client.post(reverse("core:admin_quiz_delete", args=[quiz.slug]))
+        self.assertRedirects(dele, reverse("core:admin_quiz_list"))
+        self.assertFalse(Quiz.objects.filter(pk=quiz.pk).exists())
+
+    def test_admin_grammar_crud(self):
+        self.client.force_login(self.admin_user)
+        create = self.client.post(
+            reverse("core:admin_grammar_create"),
+            {
+                "title": "Asking politely",
+                "category": self.lesson_category.id,
+                "lesson": self.published_lesson.id,
+                "exercise_type": GrammarExercise.ExerciseType.PARTICLE,
+                "difficulty": Lesson.Difficulty.BEGINNER,
+                "prompt": "Fill in the particle",
+                "correct_answer": "ba",
+                "explanation": "ba marks yes/no questions.",
+                "position": 1,
+                "is_published": "on",
+            },
+        )
+        ex = GrammarExercise.objects.get(title="Asking politely")
+        self.assertRedirects(create, reverse("core:admin_grammar_list"))
+
+        upd = self.client.post(
+            reverse("core:admin_grammar_update", args=[ex.slug]),
+            {
+                "title": "Asking politely updated",
+                "category": self.lesson_category.id,
+                "lesson": self.published_lesson.id,
+                "exercise_type": GrammarExercise.ExerciseType.PARTICLE,
+                "difficulty": Lesson.Difficulty.BEGINNER,
+                "prompt": "Fill in the question particle",
+                "correct_answer": "ba",
+                "explanation": "ba marks yes/no questions.",
+                "position": 1,
+                "is_published": "on",
+            },
+        )
+        self.assertRedirects(upd, reverse("core:admin_grammar_list"))
+        ex.refresh_from_db()
+        self.assertEqual(ex.title, "Asking politely updated")
+
+        dele = self.client.post(reverse("core:admin_grammar_delete", args=[ex.slug]))
+        self.assertRedirects(dele, reverse("core:admin_grammar_list"))
+        self.assertFalse(GrammarExercise.objects.filter(pk=ex.pk).exists())
+
+    def test_admin_learner_management_crud_and_admin_exclusion(self):
+        self.client.force_login(self.admin_user)
+        list_resp = self.client.get(reverse("core:admin_learner_list"), {"q": "learner.alpha"})
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertContains(list_resp, "learner.alpha")
+
+        create_resp = self.client.post(
+            reverse("core:admin_learner_create"),
+            {
+                "username": "new.learner",
+                "full_name": "New Learner",
+                "email": "new.learner@bisdakbasics.local",
+                "password": "NewLearner123!",
+                "is_active": "on",
+            },
+        )
+        self.assertRedirects(create_resp, reverse("core:admin_learner_list"))
+        created = User.objects.get(username="new.learner")
+        self.assertEqual(created.role, User.Role.LEARNER)
+
+        upd_resp = self.client.post(
+            reverse("core:admin_learner_update", args=[created.id]),
+            {
+                "username": "new.learner",
+                "full_name": "Updated Learner",
+                "email": "new.learner@bisdakbasics.local",
+                # omit is_active to deactivate
+            },
+        )
+        self.assertRedirects(upd_resp, reverse("core:admin_learner_list"))
+        created.refresh_from_db()
+        self.assertFalse(created.is_active)
+        self.assertEqual(created.get_full_name(), "Updated Learner")
+
+        # Cannot manage an ADMIN account via learner management endpoint
+        admin_edit = self.client.get(
+            reverse("core:admin_learner_update", args=[self.admin_user.id])
+        )
+        self.assertEqual(admin_edit.status_code, 404)
+
+    def test_admin_feedback_review_and_reports_csv_export(self):
+        fb = LearnerFeedback.objects.create(
+            submitted_by=self.learner_a,
+            subject="Add Cebuano numbers",
+            topic=LearnerFeedback.Topic.LESSONS,
+            message="Would love a counting lesson.",
+        )
+        Lesson.objects.create(
+            category=self.lesson_category,
+            title="=SUM(1,2) Formula Lesson",
+            situation="At the store",
+            summary="Test formula neutralization.",
+            cebuano_text="Isa, duha",
+            english_translation="One, two",
+            position=99,
+            is_published=True,
+            created_by=self.admin_user,
+        )
+
+        self.client.force_login(self.admin_user)
+        q_resp = self.client.get(reverse("core:admin_feedback_list"))
+        self.assertEqual(q_resp.status_code, 200)
+        self.assertContains(q_resp, "Add Cebuano numbers")
+
+        rev_resp = self.client.post(
+            reverse("core:admin_feedback_review", args=[fb.id]),
+            {"status": LearnerFeedback.Status.RESOLVED, "internal_note": "Planned for unit 2."},
+        )
+        self.assertRedirects(rev_resp, reverse("core:admin_feedback_list"))
+        fb.refresh_from_db()
+        self.assertEqual(fb.status, LearnerFeedback.Status.RESOLVED)
+        self.assertEqual(fb.reviewed_by, self.admin_user)
+
+        rep_resp = self.client.get(reverse("core:admin_reports"), {"period": "30d"})
+        self.assertEqual(rep_resp.status_code, 200)
+        self.assertContains(rep_resp, "Where to focus next")
+
+        csv_resp = self.client.get(reverse("core:admin_reports_export"), {"period": "all"})
+        self.assertEqual(csv_resp.status_code, 200)
+        self.assertIn("text/csv", csv_resp["Content-Type"])
+        body = csv_resp.content.decode("utf-8")
+        self.assertIn("Completion Rate (%)", body)
+        self.assertIn("'=SUM(1,2) Formula Lesson", body)
+
+
+@override_settings(STORAGES=TEST_STORAGES)
+class NewFeatureAccessControlTests(CoreHardeningBaseTestCase):
+    def test_rbac_enforcement_on_new_endpoints(self):
+        admin_urls = [
+            reverse("core:admin_quiz_list"),
+            reverse("core:admin_grammar_list"),
+            reverse("core:admin_learner_list"),
+            reverse("core:admin_feedback_list"),
+            reverse("core:admin_reports"),
+            reverse("core:admin_reports_export"),
+        ]
+        learner_urls = [
+            reverse("core:quiz_list"),
+            reverse("core:grammar_list"),
+            reverse("core:learner_feedback"),
+        ]
+
+        self.client.force_login(self.learner_a)
+        for url in admin_urls:
+            self.assertEqual(self.client.get(url).status_code, 403, msg=f"Learner allowed on {url}")
+
+        self.client.force_login(self.admin_user)
+        for url in learner_urls:
+            self.assertEqual(self.client.get(url).status_code, 403, msg=f"Admin allowed on {url}")

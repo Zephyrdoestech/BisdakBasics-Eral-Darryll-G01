@@ -1,28 +1,44 @@
-{% extends "base.html" %}
+{% extends "core/_admin_shell.html" %}
 {% block title %}Phrase requests | Bisdak Basics{% endblock %}
-{% block body_class %}lessons-page{% endblock %}
-{% block content %}
-<main class="simple-content" id="main-content">
-  <a href="{% url 'core:admin_dashboard' %}">← Dashboard</a>
-  <h1>Phrase requests</h1>
-  <nav class="phrase-categories" aria-label="Filter requests by status">
-    <a class="{% if selected_status == 'PENDING' %}is-active{% endif %}" href="?status=PENDING">Pending</a>
-    <a class="{% if selected_status == 'APPROVED' %}is-active{% endif %}" href="?status=APPROVED">Approved</a>
-    <a class="{% if selected_status == 'REJECTED' %}is-active{% endif %}" href="?status=REJECTED">Declined</a>
-  </nav>
+
+{% block admin_content %}
+<header class="admin-page-head">
+  <div>
+    <p class="lessons-eyebrow">Administration / Requests &amp; feedback</p>
+    <h1>Listen. Review. Improve.</h1>
+    <p class="lessons-intro">Review community phrase requests and learner feedback messages.</p>
+  </div>
+</header>
+
+<nav class="admin-subtabs" aria-label="Requests and feedback sections">
+  <a class="is-active" href="{% url 'core:admin_phrase_requests' %}" aria-current="page">Phrase requests ({{ pending_requests_count }})</a>
+  <a href="{% url 'core:admin_feedback_list' %}">Feedback queue ({{ open_feedback_count }})</a>
+</nav>
+
+<nav class="phrase-categories" aria-label="Filter requests by status">
+  <a class="{% if selected_status == 'PENDING' %}is-active{% endif %}" href="?status=PENDING">Pending</a>
+  <a class="{% if selected_status == 'APPROVED' %}is-active{% endif %}" href="?status=APPROVED">Approved</a>
+  <a class="{% if selected_status == 'REJECTED' %}is-active{% endif %}" href="?status=REJECTED">Declined</a>
+</nav>
+
+<div class="admin-table-card">
   {% for item in phrase_requests %}
-    <article class="simple-card">
-      <h2>{{ item.requested_phrase }}</h2>
-      <p>{{ item.situation }} · by {{ item.submitted_by.username }} · {{ item.created_at|date:"M j, Y" }}</p>
-      {% if item.english_translation %}<p>Suggested meaning: {{ item.english_translation }}</p>{% endif %}
-      {% if item.status == "PENDING" %}
-        <a href="{% url 'core:admin_phrase_request_review' item.id %}">Review</a>
-      {% else %}
-        <p>Status: {{ item.get_status_display }}</p>
-      {% endif %}
+    <article class="admin-record-row">
+      <div>
+        <h2>{{ item.requested_phrase }}</h2>
+        <p>{{ item.situation }} · by {{ item.submitted_by.username }} · {{ item.created_at|date:"M j, Y" }}</p>
+        {% if item.english_translation %}<p>Suggested meaning: {{ item.english_translation }}</p>{% endif %}
+      </div>
+      <div class="admin-record-row__right">
+        {% if item.status == "PENDING" %}
+          <a class="button button--outline" href="{% url 'core:admin_phrase_request_review' item.id %}">Review</a>
+        {% else %}
+          <span class="status-pill">{{ item.get_status_display }}</span>
+        {% endif %}
+      </div>
     </article>
   {% empty %}
-    <p>No requests in this queue.</p>
+    <p class="lessons-empty">No requests in this queue.</p>
   {% endfor %}
-</main>
+</div>
 {% endblock %}

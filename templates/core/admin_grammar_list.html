@@ -1,0 +1,64 @@
+{% extends "core/_admin_shell.html" %}
+{% block title %}Grammar exercises | Bisdak Basics{% endblock %}
+
+{% block admin_content %}
+<header class="admin-page-head">
+  <div>
+    <p class="lessons-eyebrow">Administration / Exercise management</p>
+    <h1>Grammar exercises</h1>
+    <p class="lessons-intro">Turn Cebuano language patterns into practical, everyday practice.</p>
+  </div>
+  <a class="lessons-button lessons-button--primary" href="{% url 'core:admin_grammar_create' %}">+ New exercise</a>
+</header>
+
+<form class="admin-filter-bar" method="get">
+  <label class="visually-hidden" for="grammar-search">Search exercises</label>
+  <input id="grammar-search" type="search" name="q" value="{{ query }}" placeholder="Search title, prompt, or answer">
+  <select name="category" aria-label="Filter by category">
+    <option value="">All categories</option>
+    {% for c in categories %}
+      <option value="{{ c.slug }}"{% if selected_category == c.slug %} selected{% endif %}>{{ c.name }}</option>
+    {% endfor %}
+  </select>
+  <select name="type" aria-label="Filter by type">
+    <option value="">All types</option>
+    {% for val, label in exercise_types %}
+      <option value="{{ val }}"{% if selected_type == val %} selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <select name="status" aria-label="Filter by status">
+    <option value="">All statuses</option>
+    <option value="published"{% if selected_status == 'published' %} selected{% endif %}>Published</option>
+    <option value="draft"{% if selected_status == 'draft' %} selected{% endif %}>Draft</option>
+  </select>
+  <button class="lessons-button lessons-button--outline" type="submit">Filter</button>
+  {% if query or selected_category or selected_type or selected_status %}
+    <a class="text-button" href="{% url 'core:admin_grammar_list' %}">Clear</a>
+  {% endif %}
+</form>
+
+<p class="admin-record-count">Showing {{ exercises|length }} of {{ total_count }} exercise{{ total_count|pluralize }}</p>
+
+<div class="admin-table-card">
+  {% for ex in exercises %}
+    <article class="admin-record-row">
+      <div>
+        <h2>{{ ex.title }}</h2>
+        <p>{{ ex.category.name }} · {{ ex.get_exercise_type_display }} · {{ ex.get_difficulty_display }} · Answer: <code>{{ ex.correct_answer }}</code></p>
+      </div>
+      <div class="admin-record-row__right">
+        <span class="status-pill {% if ex.is_published %}status-pill--success{% else %}status-pill--info{% endif %}">
+          {% if ex.is_published %}Published{% else %}Draft{% endif %}
+        </span>
+        <a class="button button--outline" href="{% url 'core:admin_grammar_update' ex.slug %}">Edit</a>
+        <form method="post" action="{% url 'core:admin_grammar_delete' ex.slug %}" data-confirm="Delete grammar exercise &quot;{{ ex.title }}&quot;?">
+          {% csrf_token %}
+          <button class="button button--danger" type="submit">Delete</button>
+        </form>
+      </div>
+    </article>
+  {% empty %}
+    <p class="lessons-empty">No grammar exercises match your current filters.</p>
+  {% endfor %}
+</div>
+{% endblock %}

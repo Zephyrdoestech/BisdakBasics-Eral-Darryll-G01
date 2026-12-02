@@ -9,6 +9,7 @@ from django.db.models.functions import Lower
 from django.template.loader import render_to_string
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.forms import ProfileForm
 from accounts.models import Profile, User
@@ -1524,3 +1525,148 @@ class NewFeatureAccessControlTests(CoreHardeningBaseTestCase):
         self.client.force_login(self.admin_user)
         for url in learner_urls:
             self.assertEqual(self.client.get(url).status_code, 403, msg=f"Admin allowed on {url}")
+
+
+@override_settings(STORAGES=TEST_STORAGES)
+class AuditFixAndQueryOptimizationTests(CoreHardeningBaseTestCase):
+    def test_admin_dashboard_and_reports_avoid_n_plus_one_queries(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self.client.force_login(self.admin_user)
+        with CaptureQueriesContext(connection) as dash_ctx:
+            dash_resp = self.client.get(reverse("core:admin_dashboard"))
+        self.assertEqual(dash_resp.status_code, 200)
+        self.assertLessEqual(len(dash_ctx), 18)
+
+        with CaptureQueriesContext(connection) as rep_ctx:
+            rep_resp = self.client.get(reverse("core:admin_reports"))
+        self.assertEqual(rep_resp.status_code, 200)
+        self.assertLessEqual(len(rep_ctx), 18)
+
+    def test_report_period_and_category_filter_consistency(self):
+        old_time = timezone.now() - timezone.timedelta(days=20)
+        progress = LessonProgress.objects.create(
+            user=self.learner_a,
+            lesson=self.published_lesson,
+            completed_at=old_time,
+        )
+        LessonProgress.objects.filter(pk=progress.pk).update(completed_at=old_time)
+
+        other_cat = LessonCategory.objects.create(name="Other Cat")
+        GrammarExercise.objects.create(
+            title="Other Grammar",
+            category=other_cat,
+            exercise_type=GrammarExercise.ExerciseType.PARTICLE,
+            prompt="Other",
+            correct_answer="ba",
+            explanation="Other",
+            is_published=True,
+            created_by=self.admin_user,
+        )
+        GrammarExerciseAttempt.objects.create(
+            user=self.learner_a,
+            exercise=GrammarExercise.objects.get(title="Other Grammar"),
+            submitted_answer="ba",
+            is_correct=True,
+        )
+
+        self.client.force_login(self.admin_user)
+        resp = self.client.get(
+            reverse("core:admin_reports"),
+            {"period": "7d", "category": self.lesson_category.slug},
+        )
+        self.assertEqual(resp.status_code, 200)
+        report = resp.context["report"]
+        self.assertEqual(report["total_started"], 0)
+        self.assertEqual(report["grammar_total"], 0)
+
+    def test_recent_score_prefers_newer_checkpoint_over_older_quiz(self):
+        quiz = Quiz.objects.create(
+            lesson=self.published_lesson,
+            title="Older Quiz",
+            pass_score=70,
+            xp_reward=25,
+            is_published=True,
+            created_by=self.admin_user,
+        )
+        old_attempt = QuizAttempt.objects.create(
+            user=self.learner_a,
+            quiz=quiz,
+            score=75,
+            correct_count=3,
+            total_questions=4,
+            passed=True,
+            xp_awarded=25,
+        )
+        QuizAttempt.objects.filter(pk=old_attempt.pk).update(
+            completed_at=timezone.now() - timezone.timedelta(days=2)
+        )
+        LessonAttempt.objects.create(
+            user=self.learner_a,
+            lesson=self.published_lesson,
+            selected_answer="A",
+            is_correct=True,
+            score=100,
+        )
+
+        self.client.force_login(self.learner_a)
+        dash = self.client.get(reverse("core:learner_dashboard"))
+        self.assertEqual(dash.context["recent_quiz_score"], 100)
+
+        prof = self.client.get(reverse("accounts:profile"))
+        self.assertEqual(prof.context["recent_quiz_score"], 100)
+
+    def test_feedback_topic_filter_and_quiz_progressbar_valuenow(self):
+        LearnerFeedback.objects.create(
+            submitted_by=self.learner_a,
+            subject="Audio note",
+            topic=LearnerFeedback.Topic.LISTENING,
+            message="Good audio",
+        )
+        LearnerFeedback.objects.create(
+            submitted_by=self.learner_a,
+            subject="Quiz note",
+            topic=LearnerFeedback.Topic.QUIZZES,
+            message="Nice quiz",
+        )
+        self.client.force_login(self.admin_user)
+        resp = self.client.get(
+            reverse("core:admin_feedback_list"),
+            {"status": "OPEN", "topic": LearnerFeedback.Topic.LISTENING},
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, '<select name="topic"')
+        self.assertContains(resp, "Audio note")
+        self.assertNotContains(resp, "Quiz note")
+
+        # Check initial aria-valuenow on quiz_take matches 1/2 = 50
+        quiz = Quiz.objects.create(
+            lesson=self.published_lesson,
+            title="Two Question Quiz",
+            is_published=True,
+            created_by=self.admin_user,
+        )
+        QuizQuestion.objects.create(
+            quiz=quiz,
+            prompt="Q1",
+            option_a="A1",
+            option_b="B1",
+            option_c="C1",
+            option_d="D1",
+            correct_answer="A",
+            position=1,
+        )
+        QuizQuestion.objects.create(
+            quiz=quiz,
+            prompt="Q2",
+            option_a="A2",
+            option_b="B2",
+            option_c="C2",
+            option_d="D2",
+            correct_answer="B",
+            position=2,
+        )
+        self.client.force_login(self.learner_a)
+        take_resp = self.client.get(reverse("core:quiz_take", args=[quiz.slug]))
+        self.assertContains(take_resp, 'aria-valuenow="50"')

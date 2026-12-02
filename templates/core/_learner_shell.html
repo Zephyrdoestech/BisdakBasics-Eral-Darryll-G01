@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block body_class %}lessons-page {% block page_body_class %}{% endblock %}{% endblock %}
+
+{% block content %}
+{% with url_name=request.resolver_match.url_name %}
+<header class="lessons-header">
+  <a class="lessons-brand" href="{% url 'core:learner_dashboard' %}">
+    <span class="lessons-brand__mark"><img src="{% static 'images/figma-bito-header.svg' %}" alt="" width="53" height="41" decoding="async"></span>
+    <span>Bisdak Basics</span>
+  </a>
+  <p class="lessons-header__tagline">Your everyday Cebuano</p>
+  <a class="lessons-profile" href="{% url 'accounts:profile' %}">My Profile</a>
+  <nav class="lessons-mobile-nav" aria-label="Learner navigation">
+    <a href="{% url 'core:learner_dashboard' %}"{% if url_name == 'learner_dashboard' %} aria-current="page"{% endif %}>Dashboard</a>
+    <a href="{% url 'core:lesson_list' %}"{% if url_name == 'lesson_list' or url_name == 'lesson_detail' %} aria-current="page"{% endif %}>Lessons</a>
+    <a href="{% url 'core:phrasebook' %}"{% if url_name == 'phrasebook' or url_name == 'phrase_requests' or url_name == 'phrase_request_create' %} aria-current="page"{% endif %}>Phrasebook</a>
+    <a href="{% url 'core:quiz_list' %}"{% if url_name == 'quiz_list' or url_name == 'quiz_take' or url_name == 'quiz_result' %} aria-current="page"{% endif %}>Quizzes</a>
+    <a href="{% url 'core:grammar_list' %}"{% if url_name == 'grammar_list' %} aria-current="page"{% endif %}>Grammar</a>
+    <a href="{% url 'core:learner_feedback' %}"{% if url_name == 'learner_feedback' %} aria-current="page"{% endif %}>Feedback</a>
+    <a href="{% url 'accounts:profile' %}"{% if url_name == 'profile' %} aria-current="page"{% endif %}>My Profile</a>
+  </nav>
+</header>
+
+<div class="lessons-layout">
+  <aside class="lessons-sidebar" aria-label="Learner navigation">
+    <p class="lessons-sidebar__label">Learn at your pace</p>
+    <nav class="lessons-sidebar__nav">
+      <a class="{% if url_name == 'learner_dashboard' %}is-active{% endif %}" href="{% url 'core:learner_dashboard' %}"{% if url_name == 'learner_dashboard' %} aria-current="page"{% endif %}>Dashboard</a>
+      <a class="{% if url_name == 'lesson_list' or url_name == 'lesson_detail' %}is-active{% endif %}" href="{% url 'core:lesson_list' %}"{% if url_name == 'lesson_list' or url_name == 'lesson_detail' %} aria-current="page"{% endif %}>Lessons</a>
+      <a class="{% if url_name == 'phrasebook' or url_name == 'phrase_requests' or url_name == 'phrase_request_create' %}is-active{% endif %}" href="{% url 'core:phrasebook' %}"{% if url_name == 'phrasebook' or url_name == 'phrase_requests' or url_name == 'phrase_request_create' %} aria-current="page"{% endif %}>Phrasebook</a>
+      <a class="{% if url_name == 'quiz_list' or url_name == 'quiz_take' or url_name == 'quiz_result' %}is-active{% endif %}" href="{% url 'core:quiz_list' %}"{% if url_name == 'quiz_list' or url_name == 'quiz_take' or url_name == 'quiz_result' %} aria-current="page"{% endif %}>Quizzes</a>
+      <a class="{% if url_name == 'grammar_list' %}is-active{% endif %}" href="{% url 'core:grammar_list' %}"{% if url_name == 'grammar_list' %} aria-current="page"{% endif %}>Grammar</a>
+      <a class="{% if url_name == 'learner_feedback' %}is-active{% endif %}" href="{% url 'core:learner_feedback' %}"{% if url_name == 'learner_feedback' %} aria-current="page"{% endif %}>Feedback</a>
+      <a class="{% if url_name == 'profile' %}is-active{% endif %}" href="{% url 'accounts:profile' %}"{% if url_name == 'profile' %} aria-current="page"{% endif %}>My Profile</a>
+    </nav>
+    <p class="lessons-sidebar__quote">One small conversation<br>can open a new door.</p>
+    <a class="lessons-sidebar__back" href="{% url 'core:home' %}">Back to website <span aria-hidden="true">↗</span></a>
+    <form class="sidebar-logout" method="post" action="{% url 'accounts:logout' %}">
+      {% csrf_token %}
+      <button class="text-button" type="submit">Log out</button>
+    </form>
+  </aside>
+
+  <main class="lessons-main {% block main_class %}{% endblock %}" id="main-content">
+    {% block learner_content %}{% endblock %}
+  </main>
+</div>
+{% endwith %}
+{% endblock %}

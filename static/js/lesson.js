@@ -103,6 +103,7 @@ if (recordingPanel) {
   const startButton = recordingPanel.querySelector("[data-start-recording]");
   const stopButton = recordingPanel.querySelector("[data-stop-recording]");
   const replayButton = recordingPanel.querySelector("[data-replay-recording]");
+  const waveform = recordingPanel.querySelector("[data-record-waveform]");
   const status = recordingPanel.querySelector("[data-record-status]");
   const playback = recordingPanel.querySelector("[data-recorded-audio]");
   const csrfInput = recordingPanel.querySelector("[name=csrfmiddlewaretoken]");
@@ -135,12 +136,14 @@ if (recordingPanel) {
         microphoneStream.getTracks().forEach((track) => track.stop());
         stopButton.hidden = true;
         startButton.hidden = false;
+        if (waveform) waveform.hidden = true;
         status.textContent = "Recording saved on this device. It was not uploaded.";
         await savePractice();
       });
       mediaRecorder.start();
       startButton.hidden = true;
       stopButton.hidden = false;
+      if (waveform) waveform.hidden = false;
       replayButton.disabled = true;
       status.textContent = "Recording… say the phrase naturally, then stop when you are ready.";
     } catch (error) {

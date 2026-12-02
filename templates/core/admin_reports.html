@@ -1,0 +1,82 @@
+{% extends "core/_admin_shell.html" %}
+{% block title %}Reports | Bisdak Basics{% endblock %}
+
+{% block admin_content %}
+<header class="admin-page-head">
+  <div>
+    <p class="lessons-eyebrow">Administration / Reports</p>
+    <h1>Learning, in perspective.</h1>
+    <p class="lessons-intro">Track lesson completion, quiz performance, and community activity across the curriculum.</p>
+  </div>
+  <a class="lessons-button lessons-button--primary" href="{% url 'core:admin_reports_export' %}?period={{ report.period }}{% if report.category_slug %}&amp;category={{ report.category_slug }}{% endif %}">Export CSV ↓</a>
+</header>
+
+<form class="admin-filter-bar" method="get">
+  <select name="period" aria-label="Report period">
+    {% for val, label in periods %}
+      <option value="{{ val }}"{% if report.period == val %} selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <select name="category" aria-label="Filter by category">
+    <option value="">All categories</option>
+    {% for c in categories %}
+      <option value="{{ c.slug }}"{% if report.category_slug == c.slug %} selected{% endif %}>{{ c.name }}</option>
+    {% endfor %}
+  </select>
+  <button class="lessons-button lessons-button--outline" type="submit">Apply</button>
+</form>
+
+<section class="admin-stats" aria-label="Report summary">
+  <article class="admin-stat"><span class="eyebrow">Lesson completion</span><strong>{{ report.overall_completion }}%</strong><span>{{ report.total_completed }} of {{ report.total_started }} started</span></article>
+  <article class="admin-stat"><span class="eyebrow">Quiz performance</span><strong>{% if report.overall_quiz_avg is not None %}{{ report.overall_quiz_avg }}%{% else %}—{% endif %}</strong><span>Mean across {{ report.total_quiz_attempts }} attempt{{ report.total_quiz_attempts|pluralize }}</span></article>
+  <article class="admin-stat"><span class="eyebrow">Grammar accuracy</span><strong>{% if report.grammar_accuracy is not None %}{{ report.grammar_accuracy }}%{% else %}—{% endif %}</strong><span>{{ report.grammar_total }} grammar check{{ report.grammar_total|pluralize }}</span></article>
+  <article class="admin-stat"><span class="eyebrow">Open queues</span><strong>{{ report.pending_requests_count|add:report.open_feedback_count }}</strong><span>{{ report.pending_requests_count }} phrase · {{ report.open_feedback_count }} feedback</span></article>
+</section>
+
+<div class="reports-grid">
+  <section class="simple-card" aria-labelledby="report-completion-heading">
+    <h2 id="report-completion-heading">Lesson completion by topic</h2>
+    <div class="report-bars">
+      {% for row in report.lesson_rows %}
+        <div class="report-bar-row">
+          <div class="report-bar-row__head">
+            <span>{{ row.title }}</span>
+            <strong>{{ row.completion_rate }}%</strong>
+          </div>
+          <div class="report-bar-track"><span style="width: {{ row.completion_rate }}%"></span></div>
+        </div>
+      {% empty %}
+        <p class="lessons-empty">No published lessons for this filter.</p>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="simple-card" aria-labelledby="report-quiz-heading">
+    <h2 id="report-quiz-heading">Quiz performance by topic</h2>
+    <div class="report-bars">
+      {% for row in report.lesson_rows %}
+        <div class="report-bar-row">
+          <div class="report-bar-row__head">
+            <span>{{ row.title }}</span>
+            <strong>{% if row.quiz_has_data %}{{ row.quiz_avg }}%{% else %}—{% endif %}</strong>
+          </div>
+          <div class="report-bar-track report-bar-track--accent"><span style="width: {{ row.quiz_avg }}%"></span></div>
+        </div>
+      {% empty %}
+        <p class="lessons-empty">No quiz data for this filter.</p>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+
+<section class="simple-card report-takeaway" aria-labelledby="report-focus-heading">
+  <div>
+    <p class="eyebrow">Insight</p>
+    <h2 id="report-focus-heading">Where to focus next</h2>
+    <p>{{ report.focus_message }}</p>
+  </div>
+  <a class="lessons-button lessons-button--outline" href="{% url 'core:admin_lesson_list' %}">Manage lessons →</a>
+</section>
+
+<p class="admin-record-count">Report definition: completion = completed lessons ÷ started learners; quiz performance = mean score across attempts.</p>
+{% endblock %}

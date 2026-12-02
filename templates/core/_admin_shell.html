@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block body_class %}lessons-page dashboard-page dashboard-page--admin{% endblock %}
+
+{% block content %}
+{% with url_name=request.resolver_match.url_name %}
+<header class="lessons-header admin-header">
+  <a class="lessons-brand" href="{% url 'core:admin_dashboard' %}">
+    <span class="lessons-brand__mark"><img src="{% static 'images/figma-bito-header.svg' %}" alt="" width="53" height="41" decoding="async"></span>
+    <span>Bisdak Basics</span>
+  </a>
+  <p class="lessons-header__tagline">Workspace administration</p>
+  <div class="admin-header__actions">
+    <span class="role-pill role-pill--admin">Administrator</span>
+    <span class="admin-header__user">{{ request.user.get_full_name|default:request.user.username }}</span>
+    <a class="lessons-profile" href="{% url 'accounts:profile' %}">My Profile</a>
+  </div>
+  <nav class="lessons-mobile-nav" aria-label="Administrator navigation">
+    <a href="{% url 'core:admin_dashboard' %}"{% if url_name == 'admin_dashboard' %} aria-current="page"{% endif %}>Overview</a>
+    <a href="{% url 'core:admin_lesson_list' %}"{% if 'admin_lesson' in url_name %} aria-current="page"{% endif %}>Lessons</a>
+    <a href="{% url 'core:admin_phrase_list' %}"{% if 'admin_phrase' in url_name and 'request' not in url_name %} aria-current="page"{% endif %}>Phrases</a>
+    <a href="{% url 'core:admin_quiz_list' %}"{% if 'admin_quiz' in url_name %} aria-current="page"{% endif %}>Quizzes</a>
+    <a href="{% url 'core:admin_grammar_list' %}"{% if 'admin_grammar' in url_name %} aria-current="page"{% endif %}>Grammar</a>
+    <a href="{% url 'core:admin_learner_list' %}"{% if 'admin_learner' in url_name %} aria-current="page"{% endif %}>Learners</a>
+    <a href="{% url 'core:admin_phrase_requests' %}"{% if 'request' in url_name or 'feedback' in url_name %} aria-current="page"{% endif %}>Requests</a>
+    <a href="{% url 'core:admin_reports' %}"{% if 'admin_reports' in url_name %} aria-current="page"{% endif %}>Reports</a>
+  </nav>
+</header>
+
+<div class="lessons-layout">
+  <aside class="lessons-sidebar" aria-label="Administrator navigation">
+    <p class="lessons-sidebar__label">Administration</p>
+    <nav class="lessons-sidebar__nav">
+      <a class="{% if url_name == 'admin_dashboard' %}is-active{% endif %}" href="{% url 'core:admin_dashboard' %}"{% if url_name == 'admin_dashboard' %} aria-current="page"{% endif %}>Overview</a>
+      <a class="{% if 'admin_lesson' in url_name %}is-active{% endif %}" href="{% url 'core:admin_lesson_list' %}"{% if 'admin_lesson' in url_name %} aria-current="page"{% endif %}>Manage lessons</a>
+      <a class="{% if 'admin_phrase' in url_name and 'request' not in url_name %}is-active{% endif %}" href="{% url 'core:admin_phrase_list' %}"{% if 'admin_phrase' in url_name and 'request' not in url_name %} aria-current="page"{% endif %}>Manage phrases</a>
+      <a class="{% if 'admin_quiz' in url_name %}is-active{% endif %}" href="{% url 'core:admin_quiz_list' %}"{% if 'admin_quiz' in url_name %} aria-current="page"{% endif %}>Manage quizzes</a>
+      <a class="{% if 'admin_grammar' in url_name %}is-active{% endif %}" href="{% url 'core:admin_grammar_list' %}"{% if 'admin_grammar' in url_name %} aria-current="page"{% endif %}>Grammar exercises</a>
+      <a class="{% if 'admin_learner' in url_name %}is-active{% endif %}" href="{% url 'core:admin_learner_list' %}"{% if 'admin_learner' in url_name %} aria-current="page"{% endif %}>Learner accounts</a>
+      <a class="{% if 'request' in url_name or 'feedback' in url_name %}is-active{% endif %}" href="{% url 'core:admin_phrase_requests' %}"{% if 'request' in url_name or 'feedback' in url_name %} aria-current="page"{% endif %}>Requests &amp; feedback</a>
+      <a class="{% if 'admin_reports' in url_name %}is-active{% endif %}" href="{% url 'core:admin_reports' %}"{% if 'admin_reports' in url_name %} aria-current="page"{% endif %}>Reports</a>
+    </nav>
+    <p class="lessons-sidebar__quote">Build practical Cebuano,<br>one clear lesson at a time.</p>
+    <a class="lessons-sidebar__back" href="{% url 'core:home' %}">Back to website <span aria-hidden="true">↗</span></a>
+    <form class="sidebar-logout" method="post" action="{% url 'accounts:logout' %}">
+      {% csrf_token %}
+      <button class="text-button" type="submit">Log out</button>
+    </form>
+  </aside>
+
+  <main class="lessons-main admin-main" id="main-content">
+    {% block admin_content %}{% endblock %}
+  </main>
+</div>
+{% endwith %}
+{% endblock %}

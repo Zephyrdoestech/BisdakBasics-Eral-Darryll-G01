@@ -6,11 +6,15 @@ from django.forms import BaseInlineFormSet, inlineformset_factory
 from django.utils.text import slugify
 
 from .models import (
+    GrammarExercise,
+    LearnerFeedback,
     Lesson,
     LessonPhrase,
     Phrase,
     PhraseCategory,
     PhraseRequest,
+    Quiz,
+    QuizQuestion,
 )
 
 
@@ -299,3 +303,195 @@ class PhraseRequestReviewForm(forms.Form):
                     "This Cebuano phrase already exists in the selected category.",
                 )
         return cleaned_data
+
+
+class QuizForm(forms.ModelForm):
+    class Meta:
+        model = Quiz
+        fields = (
+            "lesson",
+            "title",
+            "description",
+            "pass_score",
+            "xp_reward",
+            "is_published",
+        )
+        widgets = {
+            "description": forms.Textarea(attrs={"rows": 2}),
+        }
+
+    def clean_title(self):
+        title = " ".join((self.cleaned_data.get("title") or "").split())
+        if not title:
+            raise forms.ValidationError("Enter a quiz title.")
+        return title
+
+    def clean_description(self):
+        return (self.cleaned_data.get("description") or "").strip()
+
+
+class QuizQuestionForm(forms.ModelForm):
+    class Meta:
+        model = QuizQuestion
+        fields = (
+            "prompt",
+            "option_a",
+            "option_b",
+            "option_c",
+            "option_d",
+            "correct_answer",
+            "explanation",
+            "position",
+        )
+        widgets = {
+            "prompt": forms.TextInput(attrs={"placeholder": "e.g. What does “Tagpila ni?” mean?"}),
+            "explanation": forms.Textarea(attrs={"rows": 2}),
+        }
+
+    def clean(self):
+        cleaned_data = super().clean()
+        for field in ("prompt", "option_a", "option_b", "option_c", "option_d", "explanation"):
+            if field in cleaned_data and isinstance(cleaned_data[field], str):
+                cleaned_data[field] = cleaned_data[field].strip()
+
+        seen = {}
+        for field in ("option_a", "option_b", "option_c", "option_d"):
+            val = cleaned_data.get(field, "")
+            if not val:
+                continue
+            key = val.casefold()
+            if key in seen:
+                self.add_error(field, "Each answer option must be unique.")
+            else:
+                seen[key] = field
+        return cleaned_data
+
+
+class BaseQuizQuestionFormSet(BaseInlineFormSet):
+    def clean(self):
+        super().clean()
+        if any(self.errors):
+            return
+        seen_prompts = set()
+        active_count = 0
+        for form in self.forms:
+            if not form.cleaned_data or form.cleaned_data.get("DELETE"):
+                continue
+            prompt = (form.cleaned_data.get("prompt") or "").strip()
+            if not prompt:
+                continue
+            active_count += 1
+            key = prompt.casefold()
+            if key in seen_prompts:
+                form.add_error(
+                    "prompt",
+                    "Duplicate question prompt in this quiz. Each question must be unique.",
+                )
+            else:
+                seen_prompts.add(key)
+
+        if self.instance and self.instance.is_published and active_count == 0:
+            raise forms.ValidationError(
+                "Add at least one question before publishing this quiz."
+            )
+
+
+QuizQuestionFormSet = inlineformset_factory(
+    Quiz,
+    QuizQuestion,
+    form=QuizQuestionForm,
+    formset=BaseQuizQuestionFormSet,
+    extra=3,
+    can_delete=True,
+    max_num=20,
+    validate_max=True,
+)
+
+
+class GrammarExerciseForm(forms.ModelForm):
+    class Meta:
+        model = GrammarExercise
+        fields = (
+            "title",
+            "category",
+            "lesson",
+            "exercise_type",
+            "difficulty",
+            "prompt",
+            "correct_answer",
+            "explanation",
+            "position",
+            "is_published",
+        )
+        widgets = {
+            "prompt": forms.Textarea(attrs={"rows": 3}),
+            "explanation": forms.Textarea(attrs={"rows": 3}),
+        }
+
+    def clean_title(self):
+        title = " ".join((self.cleaned_data.get("title") or "").split())
+        if not title:
+            raise forms.ValidationError("Enter an exercise title.")
+        return title
+
+    def clean_prompt(self):
+        prompt = (self.cleaned_data.get("prompt") or "").strip()
+        if not prompt:
+            raise forms.ValidationError("Enter a prompt for the learner.")
+        return prompt
+
+    def clean_correct_answer(self):
+        answer = " ".join((self.cleaned_data.get("correct_answer") or "").split())
+        if not answer:
+            raise forms.ValidationError("Enter the expected Cebuano answer.")
+        return answer
+
+    def clean_explanation(self):
+        explanation = (self.cleaned_data.get("explanation") or "").strip()
+        if not explanation:
+            raise forms.ValidationError("Add a brief explanation for learners.")
+        return explanation
+
+
+class LearnerFeedbackForm(forms.ModelForm):
+    class Meta:
+        model = LearnerFeedback
+        fields = ("subject", "topic", "message")
+        widgets = {
+            "subject": forms.TextInput(attrs={"placeholder": "e.g. Audio playback suggestion"}),
+            "message": forms.Textarea(
+                attrs={
+                    "rows": 4,
+                    "placeholder": "Share what helped you or what we can make clearer.",
+                }
+            ),
+        }
+
+    def clean_subject(self):
+        subject = " ".join((self.cleaned_data.get("subject") or "").split())
+        if not subject:
+            raise forms.ValidationError("Enter a short subject for your feedback.")
+        return subject
+
+    def clean_message(self):
+        message = (self.cleaned_data.get("message") or "").strip()
+        if not message:
+            raise forms.ValidationError("Write a short message before sending.")
+        return message
+
+
+class FeedbackReviewForm(forms.ModelForm):
+    class Meta:
+        model = LearnerFeedback
+        fields = ("status", "internal_note")
+        widgets = {
+            "internal_note": forms.Textarea(
+                attrs={
+                    "rows": 3,
+                    "placeholder": "Internal review note for the team (not shown to learners).",
+                }
+            ),
+        }
+
+    def clean_internal_note(self):
+        return (self.cleaned_data.get("internal_note") or "").strip()

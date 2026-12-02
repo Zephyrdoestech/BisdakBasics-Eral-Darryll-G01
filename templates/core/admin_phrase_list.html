@@ -1,24 +1,58 @@
-{% extends "base.html" %}
+{% extends "core/_admin_shell.html" %}
 {% block title %}Manage phrases | Bisdak Basics{% endblock %}
-{% block body_class %}lessons-page{% endblock %}
-{% block content %}
-<main class="simple-content" id="main-content">
-  <a href="{% url 'core:admin_dashboard' %}">← Dashboard</a>
-  <h1>Manage phrases</h1>
-  <a class="lessons-button lessons-button--primary" href="{% url 'core:admin_phrase_create' %}">Add phrase</a>
-  <a href="{% url 'core:admin_phrase_categories' %}">Manage categories</a>
+
+{% block admin_content %}
+<header class="admin-page-head">
+  <div>
+    <p class="lessons-eyebrow">Administration / Phrase management</p>
+    <h1>Manage phrases</h1>
+    <p class="lessons-intro">Keep every Cebuano word accurate, useful, and easy to hear.</p>
+  </div>
+  <div class="admin-page-head__actions">
+    <a class="lessons-button lessons-button--outline" href="{% url 'core:admin_phrase_categories' %}">Manage categories</a>
+    <a class="lessons-button lessons-button--primary" href="{% url 'core:admin_phrase_create' %}">+ Add phrase</a>
+  </div>
+</header>
+
+<form class="admin-filter-bar" method="get">
+  <label class="visually-hidden" for="phrase-search">Search phrases</label>
+  <input id="phrase-search" type="search" name="q" value="{{ query }}" placeholder="Search Cebuano, English, or situation">
+  <select name="category" aria-label="Filter by category">
+    <option value="">All categories</option>
+    {% for c in categories %}
+      <option value="{{ c.slug }}"{% if selected_category == c.slug %} selected{% endif %}>{{ c.name }}</option>
+    {% endfor %}
+  </select>
+  <select name="status" aria-label="Filter by status">
+    <option value="">All statuses</option>
+    <option value="published"{% if selected_status == 'published' %} selected{% endif %}>Published</option>
+    <option value="draft"{% if selected_status == 'draft' %} selected{% endif %}>Draft</option>
+  </select>
+  <button class="lessons-button lessons-button--outline" type="submit">Filter</button>
+  {% if query or selected_category or selected_status %}
+    <a class="text-button" href="{% url 'core:admin_phrase_list' %}">Clear</a>
+  {% endif %}
+</form>
+
+<p class="admin-record-count">Showing {{ phrases|length }} of {{ total_count }} phrase{{ total_count|pluralize }}</p>
+
+<div class="admin-table-card">
   {% for phrase in phrases %}
-    <article class="simple-card">
-      <h2>{{ phrase.cebuano_text }} <small>({{ phrase.english_translation }})</small></h2>
-      <p>{{ phrase.category.name }} · {{ phrase.situation }} · {% if phrase.is_published %}Published{% else %}Draft{% endif %}</p>
-      <a href="{% url 'core:admin_phrase_update' phrase.id %}">Edit</a>
-      <form method="post" action="{% url 'core:admin_phrase_delete' phrase.id %}" class="inline-form" data-confirm="Delete phrase &quot;{{ phrase.cebuano_text }}&quot;?">
-        {% csrf_token %}
-        <button type="submit">Delete</button>
-      </form>
+    <article class="admin-record-row">
+      <div>
+        <h2>{{ phrase.cebuano_text }} <small>({{ phrase.english_translation }})</small></h2>
+        <p>{{ phrase.category.name }} · {{ phrase.situation }} · {% if phrase.audio %}Audio ready{% else %}No audio{% endif %} · {% if phrase.is_published %}Published{% else %}Draft{% endif %}</p>
+      </div>
+      <div class="admin-record-row__right">
+        <a class="button button--outline" href="{% url 'core:admin_phrase_update' phrase.id %}">Edit</a>
+        <form method="post" action="{% url 'core:admin_phrase_delete' phrase.id %}" class="inline-form" data-confirm="Delete phrase &quot;{{ phrase.cebuano_text }}&quot;?">
+          {% csrf_token %}
+          <button class="button button--danger" type="submit">Delete</button>
+        </form>
+      </div>
     </article>
   {% empty %}
-    <p>No phrases yet. Add the first one.</p>
+    <p class="lessons-empty">No phrases yet. Add the first one.</p>
   {% endfor %}
-</main>
+</div>
 {% endblock %}

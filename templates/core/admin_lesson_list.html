@@ -1,34 +1,55 @@
-{% extends "base.html" %}
+{% extends "core/_admin_shell.html" %}
 {% block title %}Manage lessons | Bisdak Basics{% endblock %}
-{% block content %}
-<main class="lesson-page" id="main-content">
-  <a href="{% url 'core:admin_dashboard' %}" class="lesson-back">← Administrator dashboard</a>
-  <header class="lesson-heading lesson-heading--row">
-    <div>
-      <p class="eyebrow">Content management</p>
-      <h1>Lessons</h1>
-      <p>Create and maintain situational Cebuano lessons.</p>
-    </div>
-    <a class="button button--primary" href="{% url 'core:admin_lesson_create' %}">Add a lesson</a>
-  </header>
-  <div class="lesson-admin-list">
-    {% for lesson in lessons %}
-      <article class="lesson-admin-row">
-        <div>
-          <h2>{{ lesson.title }}</h2>
-          <p>{{ lesson.category.name }} · {{ lesson.situation }} · {% if lesson.is_published %}Published{% else %}Draft{% endif %}</p>
-        </div>
-        <div class="lesson-admin-actions">
-          <a class="button button--outline" href="{% url 'core:admin_lesson_update' lesson.slug %}">Edit</a>
-          <form method="post" action="{% url 'core:admin_lesson_delete' lesson.slug %}" data-confirm="Delete lesson &quot;{{ lesson.title }}&quot;? This will also remove its phrases and learner progress.">
-            {% csrf_token %}
-            <button class="button button--danger" type="submit">Delete</button>
-          </form>
-        </div>
-      </article>
-    {% empty %}
-      <p class="lesson-empty">No lessons yet. Add your first lesson to get started.</p>
-    {% endfor %}
+
+{% block admin_content %}
+<header class="admin-page-head">
+  <div>
+    <p class="lessons-eyebrow">Administration / Lesson management</p>
+    <h1>Manage lessons</h1>
+    <p class="lessons-intro">Build practical situations, one clear lesson at a time.</p>
   </div>
-</main>
+  <a class="lessons-button lessons-button--primary" href="{% url 'core:admin_lesson_create' %}">+ Add a lesson</a>
+</header>
+
+<form class="admin-filter-bar" method="get">
+  <label class="visually-hidden" for="lesson-search">Search lessons</label>
+  <input id="lesson-search" type="search" name="q" value="{{ query }}" placeholder="Search title, situation, or summary">
+  <select name="category" aria-label="Filter by category">
+    <option value="">All categories</option>
+    {% for c in categories %}
+      <option value="{{ c.slug }}"{% if selected_category == c.slug %} selected{% endif %}>{{ c.name }}</option>
+    {% endfor %}
+  </select>
+  <select name="status" aria-label="Filter by status">
+    <option value="">All statuses</option>
+    <option value="published"{% if selected_status == 'published' %} selected{% endif %}>Published</option>
+    <option value="draft"{% if selected_status == 'draft' %} selected{% endif %}>Draft</option>
+  </select>
+  <button class="lessons-button lessons-button--outline" type="submit">Filter</button>
+  {% if query or selected_category or selected_status %}
+    <a class="text-button" href="{% url 'core:admin_lesson_list' %}">Clear</a>
+  {% endif %}
+</form>
+
+<p class="admin-record-count">Showing {{ lessons|length }} of {{ total_count }} lesson{{ total_count|pluralize }}</p>
+
+<div class="lesson-admin-list">
+  {% for lesson in lessons %}
+    <article class="lesson-admin-row">
+      <div>
+        <h2>{{ lesson.title }}</h2>
+        <p>{{ lesson.category.name }} · {{ lesson.situation }} · {% if lesson.is_published %}Published{% else %}Draft{% endif %}</p>
+      </div>
+      <div class="lesson-admin-actions">
+        <a class="button button--outline" href="{% url 'core:admin_lesson_update' lesson.slug %}">Edit</a>
+        <form method="post" action="{% url 'core:admin_lesson_delete' lesson.slug %}" data-confirm="Delete lesson &quot;{{ lesson.title }}&quot;? This will also remove its phrases and learner progress.">
+          {% csrf_token %}
+          <button class="button button--danger" type="submit">Delete</button>
+        </form>
+      </div>
+    </article>
+  {% empty %}
+    <p class="lesson-empty">No lessons yet. Add your first lesson to get started.</p>
+  {% endfor %}
+</div>
 {% endblock %}

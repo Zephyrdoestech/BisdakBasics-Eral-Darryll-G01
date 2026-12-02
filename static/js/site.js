@@ -7,6 +7,18 @@ document.addEventListener("click", (event) => {
     return;
   }
 
+  const speakBtn = event.target.closest("[data-speak-phrase]");
+  if (speakBtn && !document.querySelector("[data-audio-status]")) {
+    const text = speakBtn.dataset.speakPhrase;
+    if ("speechSynthesis" in window && text) {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.rate = 0.88;
+      window.speechSynthesis.speak(utterance);
+    }
+    return;
+  }
+
   const toggle = event.target.closest("[data-password-toggle]");
   if (!toggle) return;
 

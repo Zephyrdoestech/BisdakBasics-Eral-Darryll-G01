@@ -16,7 +16,9 @@
     <a href="{% url 'core:learner_dashboard' %}" aria-current="page">Dashboard</a>
     <a href="{% url 'core:lesson_list' %}">Lessons</a>
     <a href="{% url 'core:phrasebook' %}">Phrasebook</a>
-    <span aria-disabled="true">Quizzes</span>
+    <a href="{% url 'core:quiz_list' %}">Quizzes</a>
+    <a href="{% url 'core:grammar_list' %}">Grammar</a>
+    <a href="{% url 'core:learner_feedback' %}">Feedback</a>
     <a href="{% url 'accounts:profile' %}">My Profile</a>
   </nav>
 </header>
@@ -28,11 +30,17 @@
       <a class="is-active" href="{% url 'core:learner_dashboard' %}" aria-current="page">Dashboard</a>
       <a href="{% url 'core:lesson_list' %}">Lessons</a>
       <a href="{% url 'core:phrasebook' %}">Phrasebook</a>
-      <span aria-disabled="true">Quizzes</span>
+      <a href="{% url 'core:quiz_list' %}">Quizzes</a>
+      <a href="{% url 'core:grammar_list' %}">Grammar</a>
+      <a href="{% url 'core:learner_feedback' %}">Feedback</a>
       <a href="{% url 'accounts:profile' %}">My Profile</a>
     </nav>
     <p class="lessons-sidebar__quote">One small conversation<br>can open a new door.</p>
     <a class="lessons-sidebar__back" href="{% url 'core:home' %}">Back to website <span aria-hidden="true">↗</span></a>
+    <form class="sidebar-logout" method="post" action="{% url 'accounts:logout' %}">
+      {% csrf_token %}
+      <button class="text-button" type="submit">Log out</button>
+    </form>
   </aside>
 
   <main class="lessons-main learner-dashboard-main" id="main-content">
@@ -111,6 +119,42 @@
           <p class="learner-stat-card__detail">{% if latest_achievement %}Unlocked: {{ latest_achievement }}{% else %}Your first badge is waiting{% endif %}</p>
         </article>
       </div>
+    </section>
+
+    <section class="learner-activity-grid" aria-label="Recent activity and achievements">
+      <article class="simple-card learner-activity-card">
+        <h2>Your recent activity</h2>
+        {% if recent_activities %}
+          <ul class="learner-activity-list">
+            {% for act in recent_activities %}
+              <li>
+                <strong>{{ act.when }} · {{ act.title }}</strong>
+                <span>{{ act.detail }}</span>
+              </li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="lessons-empty">Practice your first phrase or take a quiz to see your activity feed here.</p>
+        {% endif %}
+      </article>
+
+      <article class="simple-card learner-achievements-card">
+        <h2>Small wins worth celebrating</h2>
+        {% if milestones %}
+          <ul class="milestone-list">
+            {% for badge in milestones %}
+              <li class="milestone-pill"><span aria-hidden="true">★</span> {{ badge }}</li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="lessons-empty">Your first milestone badge unlocks as soon as you practice a phrase.</p>
+        {% endif %}
+        <p class="learner-achievements-card__next">{{ next_milestone }}</p>
+        <div class="learner-achievements-card__links">
+          <a class="lessons-button lessons-button--outline" href="{% url 'core:quiz_list' %}">Take a Quiz →</a>
+          <a class="lessons-button lessons-button--outline" href="{% url 'core:phrasebook' %}">Phrasebook →</a>
+        </div>
+      </article>
     </section>
   </main>
 </div>

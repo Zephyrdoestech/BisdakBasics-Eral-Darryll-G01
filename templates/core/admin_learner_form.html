@@ -1,0 +1,33 @@
+{% extends "core/_admin_shell.html" %}
+{% block title %}{{ heading }} | Bisdak Basics{% endblock %}
+
+{% block admin_content %}
+<a class="lessons-back" href="{% url 'core:admin_learner_list' %}">← Back to Learner accounts</a>
+<p class="lessons-eyebrow">Administration / Learner details</p>
+<h1>{{ heading }}</h1>
+{% if learner %}
+  <p class="lessons-intro">Joined {{ learner.date_joined|date:"j M Y" }} · {{ completed_count }} lesson{{ completed_count|pluralize }} completed · Recent quiz: {% if latest_quiz %}{{ latest_quiz.score }}%{% else %}—{% endif %}. Do not share learner information.</p>
+{% else %}
+  <p class="lessons-intro">Account role: Learner. Administrative access is managed separately.</p>
+{% endif %}
+
+<form method="post" class="admin-editor-form" novalidate>
+  {% csrf_token %}
+  {% if form.non_field_errors %}<div class="form-errors" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+  <section class="simple-card admin-form-section">
+    <div class="admin-form-grid">
+      {% for field in form %}
+        <div class="form-field{% if field.errors %} form-field--error{% endif %}">
+          <label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <span aria-hidden="true">*</span>{% endif %}</label>
+          {{ field }}
+          {% if field.errors %}<div class="field-error" role="alert">{{ field.errors }}</div>{% endif %}
+        </div>
+      {% endfor %}
+    </div>
+  </section>
+  <div class="admin-form-actions">
+    <button class="lessons-button lessons-button--primary" type="submit">Save learner</button>
+    <a class="lessons-button lessons-button--outline" href="{% url 'core:admin_learner_list' %}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

@@ -4,10 +4,18 @@ from django.contrib.auth import logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView
 from django.db import IntegrityError, transaction
+from django.db.models import Sum
 from django.shortcuts import redirect, render
+from django.utils import timezone
 from django.views.decorators.http import require_POST, require_http_methods
 
-from core.models import LessonAttempt, LessonProgress, PhrasePractice
+from core.models import (
+    GrammarExerciseAttempt,
+    LessonAttempt,
+    LessonProgress,
+    PhrasePractice,
+    QuizAttempt,
+)
 from .forms import (
     AdministratorAuthenticationForm,
     ProfileForm,
@@ -110,14 +118,83 @@ def profile(request):
         completed_lessons = completed_lessons_page
         completed_lesson_count = len(completed_lessons)
     practiced_phrase_count = PhrasePractice.objects.filter(user=request.user).count()
+    latest_quiz_attempt = (
+        QuizAttempt.objects.filter(user=request.user)
+        .select_related("quiz")
+        .only("score", "passed", "completed_at", "quiz__title")
+        .order_by("-completed_at")
+        .first()
+    )
     latest_attempt = (
         LessonAttempt.objects.filter(user=request.user)
         .select_related("lesson")
-        .only("score", "is_correct", "lesson__title")
+        .only("score", "is_correct", "attempted_at", "lesson__title")
         .order_by("-attempted_at")
         .first()
     )
-    xp_points = (completed_lesson_count * 20) + (practiced_phrase_count * 5)
+    quiz_xp = (
+        QuizAttempt.objects.filter(user=request.user).aggregate(total=Sum("xp_awarded"))[
+            "total"
+        ]
+        or 0
+    )
+    solved_grammar_count = (
+        GrammarExerciseAttempt.objects.filter(user=request.user, is_correct=True)
+        .values("exercise_id")
+        .distinct()
+        .count()
+    )
+    xp_points = (
+        (completed_lesson_count * 20)
+        + (practiced_phrase_count * 5)
+        + quiz_xp
+        + (solved_grammar_count * 10)
+    )
+
+    activity_dates = set()
+    for completed_at in LessonProgress.objects.filter(
+        user=request.user, completed_at__isnull=False
+    ).values_list("completed_at", flat=True):
+        activity_dates.add(timezone.localtime(completed_at).date())
+    for practiced_at in PhrasePractice.objects.filter(user=request.user).values_list(
+        "last_practiced_at", flat=True
+    ):
+        activity_dates.add(timezone.localtime(practiced_at).date())
+    for completed_at in QuizAttempt.objects.filter(user=request.user).values_list(
+        "completed_at", flat=True
+    ):
+        activity_dates.add(timezone.localtime(completed_at).date())
+
+    today = timezone.localdate()
+    streak_days = 0
+    cursor = (
+        today
+        if today in activity_dates
+        else (today - timezone.timedelta(days=1))
+        if (today - timezone.timedelta(days=1)) in activity_dates
+        else None
+    )
+    while cursor and cursor in activity_dates:
+        streak_days += 1
+        cursor -= timezone.timedelta(days=1)
+
+    milestones = []
+    if practiced_phrase_count >= 1:
+        milestones.append("First conversation")
+    if completed_lesson_count >= 1:
+        milestones.append("First lesson complete")
+    if QuizAttempt.objects.filter(user=request.user, passed=True).exists():
+        milestones.append("Quiz passed")
+    if solved_grammar_count >= 1:
+        milestones.append("Grammar builder")
+    if streak_days >= 3:
+        milestones.append("Three-day learner")
+
+    recent_quiz_score = (
+        latest_quiz_attempt.score
+        if latest_quiz_attempt
+        else (latest_attempt.score if latest_attempt else None)
+    )
 
     return render(
         request,
@@ -129,6 +206,10 @@ def profile(request):
             "completed_lesson_count": completed_lesson_count,
             "practiced_phrase_count": practiced_phrase_count,
             "latest_attempt": latest_attempt,
+            "latest_quiz_attempt": latest_quiz_attempt,
+            "recent_quiz_score": recent_quiz_score,
+            "streak_days": streak_days,
+            "milestones": milestones,
             "xp_points": xp_points,
         },
     )

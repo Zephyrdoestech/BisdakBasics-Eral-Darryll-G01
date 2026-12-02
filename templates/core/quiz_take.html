@@ -1,0 +1,67 @@
+{% extends "core/_learner_shell.html" %}
+{% load static %}
+
+{% block title %}{{ quiz.title }} | Bisdak Basics{% endblock %}
+
+{% block learner_content %}
+<a class="lessons-back" href="{% url 'core:quiz_list' %}">← Back to Quizzes</a>
+<p class="lessons-eyebrow">{{ quiz.lesson.category.name }} / {{ quiz.lesson.title }}</p>
+<h1>{{ quiz.title }}</h1>
+<p class="lessons-intro" data-quiz-step-label>Question <span data-quiz-current-num>1</span> of {{ question_count }} · No time limit · Pass {{ quiz.pass_score }}%</p>
+
+<div class="lessons-library-progress" role="progressbar" aria-label="Quiz progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+  <span data-quiz-progress-bar style="width: {% widthratio 1 question_count 100 %}%"></span>
+</div>
+
+<aside class="quiz-bito-banner">
+  <img src="{% static 'images/figma-bito-tip.svg' %}" alt="" width="76" height="59" decoding="async">
+  <div>
+    <h2 data-quiz-bito-heading>You’ve got this.</h2>
+    <p>Take your time. Every phrase is practice, not a test of your worth.</p>
+  </div>
+</aside>
+
+<form method="post" class="quiz-runner-form" data-quiz-runner data-total-questions="{{ question_count }}" novalidate>
+  {% csrf_token %}
+  {% for question in questions %}
+    <fieldset class="quiz-question-card" data-quiz-question="{{ forloop.counter }}"{% if not forloop.first %} data-step-hidden="true"{% endif %}>
+      <p class="quiz-question-card__eyebrow">Question {{ forloop.counter }} of {{ question_count }} · Choose one answer</p>
+      <legend>{{ question.prompt }}</legend>
+      <div class="quiz-options-grid">
+        <label class="quiz-option">
+          <input type="radio" name="question_{{ question.id }}" value="A"{% if question.selected_choice == 'A' %} checked{% endif %}>
+          <span class="quiz-option__letter">A</span>
+          <span class="quiz-option__text">{{ question.option_a }}</span>
+        </label>
+        <label class="quiz-option">
+          <input type="radio" name="question_{{ question.id }}" value="B"{% if question.selected_choice == 'B' %} checked{% endif %}>
+          <span class="quiz-option__letter">B</span>
+          <span class="quiz-option__text">{{ question.option_b }}</span>
+        </label>
+        <label class="quiz-option">
+          <input type="radio" name="question_{{ question.id }}" value="C"{% if question.selected_choice == 'C' %} checked{% endif %}>
+          <span class="quiz-option__letter">C</span>
+          <span class="quiz-option__text">{{ question.option_c }}</span>
+        </label>
+        <label class="quiz-option">
+          <input type="radio" name="question_{{ question.id }}" value="D"{% if question.selected_choice == 'D' %} checked{% endif %}>
+          <span class="quiz-option__letter">D</span>
+          <span class="quiz-option__text">{{ question.option_d }}</span>
+        </label>
+      </div>
+    </fieldset>
+  {% endfor %}
+
+  <p class="quiz-runner-hint" data-quiz-hint aria-live="polite">Choose an answer for each question. You can review or change any choice before submitting.</p>
+
+  <div class="quiz-runner-nav">
+    <button class="lessons-button lessons-button--outline" type="button" data-quiz-prev hidden>← Previous</button>
+    <button class="lessons-button lessons-button--primary" type="button" data-quiz-next hidden>Next question →</button>
+    <button class="lessons-button lessons-button--primary" type="submit" data-quiz-submit>Submit Quiz <span aria-hidden="true">→</span></button>
+  </div>
+</form>
+
+<p class="quiz-footer-note"><a href="{% url 'core:lesson_detail' quiz.lesson.slug %}">← Review {{ quiz.lesson.title }} lesson</a></p>
+{% endblock %}
+
+{% block scripts %}<script src="{% static 'js/quiz.js' %}" defer></script>{% endblock %}

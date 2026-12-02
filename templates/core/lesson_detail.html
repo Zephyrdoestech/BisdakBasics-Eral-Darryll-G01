@@ -14,7 +14,9 @@
     <a href="{% url 'core:learner_dashboard' %}">Dashboard</a>
     <a href="{% url 'core:lesson_list' %}" aria-current="page">Lessons</a>
     <a href="{% url 'core:phrasebook' %}">Phrasebook</a>
-    <span aria-disabled="true">Quizzes</span>
+    <a href="{% url 'core:quiz_list' %}">Quizzes</a>
+    <a href="{% url 'core:grammar_list' %}">Grammar</a>
+    <a href="{% url 'core:learner_feedback' %}">Feedback</a>
     <a href="{% url 'accounts:profile' %}">My Profile</a>
   </nav>
 </header>
@@ -26,11 +28,17 @@
       <a href="{% url 'core:learner_dashboard' %}">Dashboard</a>
       <a class="is-active" href="{% url 'core:lesson_list' %}" aria-current="page">Lessons</a>
       <a href="{% url 'core:phrasebook' %}">Phrasebook</a>
-      <span aria-disabled="true">Quizzes</span>
+      <a href="{% url 'core:quiz_list' %}">Quizzes</a>
+      <a href="{% url 'core:grammar_list' %}">Grammar</a>
+      <a href="{% url 'core:learner_feedback' %}">Feedback</a>
       <a href="{% url 'accounts:profile' %}">My Profile</a>
     </nav>
     <p class="lessons-sidebar__quote">One small conversation<br>can open a new door.</p>
     <a class="lessons-sidebar__back" href="{% url 'core:home' %}">Back to website <span aria-hidden="true">↗</span></a>
+    <form class="sidebar-logout" method="post" action="{% url 'accounts:logout' %}">
+      {% csrf_token %}
+      <button class="text-button" type="submit">Log out</button>
+    </form>
   </aside>
 
   <main class="lessons-main lesson-detail-main" id="main-content">
@@ -148,6 +156,9 @@
           <form data-practice-form>{% csrf_token %}</form>
           <button class="lesson-record-button" type="button" data-start-recording>● <span>Start recording</span></button>
           <button class="lesson-record-button lesson-record-button--stop" type="button" data-stop-recording hidden>■ <span>Stop recording</span></button>
+          <div class="record-waveform" data-record-waveform hidden aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+          </div>
           <button class="lesson-replay-button" type="button" data-replay-recording disabled>▶ <span>Replay my pronunciation</span></button>
           <p class="lesson-record-status" data-record-status aria-live="polite">Your browser will ask for microphone access. Recordings are not uploaded.</p>
           <audio data-recorded-audio hidden></audio>
@@ -209,6 +220,9 @@
         </div>
         <div class="lesson-next-banner__actions">
           <a class="lessons-button lessons-button--outline" href="{% url 'core:lesson_list' %}">Back to Learning Path</a>
+          {% if lesson_quiz %}
+            <a class="lessons-button lessons-button--outline" href="{% url 'core:quiz_take' lesson_quiz.slug %}">Take Lesson Quiz →</a>
+          {% endif %}
           {% if next_lesson %}
             <a class="lessons-button lessons-button--primary" href="{% url 'core:lesson_detail' next_lesson.slug %}">Next lesson: {{ next_lesson.title }} <span aria-hidden="true">→</span></a>
           {% endif %}

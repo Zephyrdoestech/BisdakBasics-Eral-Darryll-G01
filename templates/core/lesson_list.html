@@ -14,7 +14,9 @@
     <a href="{% url 'core:learner_dashboard' %}">Dashboard</a>
     <a href="{% url 'core:lesson_list' %}" aria-current="page">Lessons</a>
     <a href="{% url 'core:phrasebook' %}">Phrasebook</a>
-    <span aria-disabled="true">Quizzes</span>
+    <a href="{% url 'core:quiz_list' %}">Quizzes</a>
+    <a href="{% url 'core:grammar_list' %}">Grammar</a>
+    <a href="{% url 'core:learner_feedback' %}">Feedback</a>
     <a href="{% url 'accounts:profile' %}">My Profile</a>
   </nav>
 </header>
@@ -26,11 +28,17 @@
       <a href="{% url 'core:learner_dashboard' %}">Dashboard</a>
       <a class="is-active" href="{% url 'core:lesson_list' %}" aria-current="page">Lessons</a>
       <a href="{% url 'core:phrasebook' %}">Phrasebook</a>
-      <span aria-disabled="true">Quizzes</span>
+      <a href="{% url 'core:quiz_list' %}">Quizzes</a>
+      <a href="{% url 'core:grammar_list' %}">Grammar</a>
+      <a href="{% url 'core:learner_feedback' %}">Feedback</a>
       <a href="{% url 'accounts:profile' %}">My Profile</a>
     </nav>
     <p class="lessons-sidebar__quote">One small conversation<br>can open a new door.</p>
     <a class="lessons-sidebar__back" href="{% url 'core:home' %}">Back to website <span aria-hidden="true">↗</span></a>
+    <form class="sidebar-logout" method="post" action="{% url 'accounts:logout' %}">
+      {% csrf_token %}
+      <button class="text-button" type="submit">Log out</button>
+    </form>
   </aside>
 
   <main class="lessons-main" id="main-content">

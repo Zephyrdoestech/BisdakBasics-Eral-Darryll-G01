@@ -1,0 +1,46 @@
+{% extends "core/_learner_shell.html" %}
+{% load static %}
+
+{% block title %}Quizzes | Bisdak Basics{% endblock %}
+
+{% block learner_content %}
+<p class="lessons-eyebrow">Confidence checks</p>
+<h1>Quizzes &amp; checkpoints</h1>
+<p class="lessons-intro">Test what you learned in each situational lesson. Passing a quiz awards bonus XP and unlocks the next lesson.</p>
+
+<div class="quiz-grid">
+  {% for quiz in quizzes %}
+    <article class="quiz-card{% if not quiz.is_unlocked %} quiz-card--locked{% endif %}">
+      <div class="quiz-card__meta">
+        <span>{{ quiz.lesson.category.name }}</span>
+        <small>{{ quiz.question_count }} question{{ quiz.question_count|pluralize }} · Pass {{ quiz.pass_score }}% · +{{ quiz.xp_reward }} XP</small>
+      </div>
+      <h2>{{ quiz.title }}</h2>
+      <p class="quiz-card__desc">{% if quiz.description %}{{ quiz.description }}{% else %}Linked to {{ quiz.lesson.title }}.{% endif %}</p>
+      {% if quiz.attempt_info %}
+        <p class="quiz-card__status">
+          {% if quiz.attempt_info.passed %}
+            <span class="status-pill status-pill--success">✓ Passed · Best {{ quiz.attempt_info.best_score }}%</span>
+          {% else %}
+            <span class="status-pill status-pill--info">Latest {{ quiz.attempt_info.latest.score }}% · Keep practicing</span>
+          {% endif %}
+        </p>
+      {% endif %}
+      <div class="quiz-card__actions">
+        {% if quiz.is_unlocked %}
+          <a class="lessons-button lessons-button--primary" href="{% url 'core:quiz_take' quiz.slug %}">
+            {% if quiz.attempt_info %}Retake Quiz{% else %}Start Quiz{% endif %} <span aria-hidden="true">→</span>
+          </a>
+          {% if quiz.attempt_info %}
+            <a class="lessons-button lessons-button--outline" href="{% url 'core:quiz_result' quiz.slug quiz.attempt_info.latest.id %}">Latest Results</a>
+          {% endif %}
+        {% else %}
+          <span class="lessons-button lessons-button--locked" aria-disabled="true">Complete {{ quiz.lesson.title }} to unlock</span>
+        {% endif %}
+      </div>
+    </article>
+  {% empty %}
+    <p class="lessons-empty">No quizzes have been published yet.</p>
+  {% endfor %}
+</div>
+{% endblock %}

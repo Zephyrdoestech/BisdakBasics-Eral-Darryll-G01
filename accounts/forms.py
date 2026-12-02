@@ -5,7 +5,7 @@ from django.core.validators import RegexValidator
 from django.db.models import Q
 from django.db.models.functions import Lower
 
-from .models import User
+from .models import Profile, User
 
 
 class ProfileForm(forms.Form):
@@ -239,3 +239,168 @@ class AdministratorAuthenticationForm(UsernameOrEmailAuthenticationForm):
                 "This sign-in is for administrator accounts.",
                 code="invalid_login",
             )
+
+
+class AdminLearnerCreateForm(forms.Form):
+    username = forms.CharField(
+        label="Username",
+        min_length=3,
+        max_length=24,
+        validators=[
+            RegexValidator(
+                regex=r"^[A-Za-z0-9.]+$",
+                message="Use only letters, numbers, and periods.",
+            )
+        ],
+    )
+    full_name = forms.CharField(max_length=150, label="Full name")
+    email = forms.EmailField(label="Email address")
+    password = forms.CharField(
+        label="Temporary password",
+        min_length=8,
+        strip=False,
+        widget=forms.PasswordInput(attrs={"autocomplete": "new-password"}),
+    )
+    is_active = forms.BooleanField(
+        required=False,
+        initial=True,
+        label="Active account",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for name, field in self.fields.items():
+            if name != "is_active":
+                field.widget.attrs["class"] = "form-control"
+
+    def clean_username(self):
+        username = self.cleaned_data["username"].strip()
+        username_lower = username.lower()
+        if (
+            User.objects.alias(
+                username_lower=Lower("username"),
+                email_lower=Lower("email"),
+            )
+            .filter(Q(username_lower=username_lower) | Q(email_lower=username_lower))
+            .exists()
+        ):
+            raise ValidationError("That username is already in use.")
+        return username
+
+    def clean_full_name(self):
+        full_name = " ".join(self.cleaned_data["full_name"].split())
+        if not full_name:
+            raise ValidationError("Enter the learner's full name.")
+        return full_name
+
+    def clean_email(self):
+        email = self.cleaned_data["email"].strip().lower()
+        if (
+            User.objects.alias(
+                email_lower=Lower("email"),
+                username_lower=Lower("username"),
+            )
+            .filter(Q(email_lower=email) | Q(username_lower=email))
+            .exists()
+        ):
+            raise ValidationError("An account with this email already exists.")
+        return email
+
+    def clean_password(self):
+        password = self.cleaned_data.get("password") or ""
+        if not any(ch.isdigit() for ch in password):
+            raise ValidationError("Include at least one number in the password.")
+        return password
+
+    def save(self):
+        first_name, *rest = self.cleaned_data["full_name"].split(maxsplit=1)
+        last_name = rest[0] if rest else ""
+        user = User.objects.create_user(
+            username=self.cleaned_data["username"],
+            email=self.cleaned_data["email"],
+            password=self.cleaned_data["password"],
+            first_name=first_name,
+            last_name=last_name,
+            role=User.Role.LEARNER,
+            is_active=bool(self.cleaned_data.get("is_active")),
+        )
+        Profile.objects.get_or_create(user=user)
+        return user
+
+
+class AdminLearnerUpdateForm(forms.Form):
+    username = forms.CharField(
+        label="Username",
+        min_length=3,
+        max_length=24,
+        validators=[
+            RegexValidator(
+                regex=r"^[A-Za-z0-9.]+$",
+                message="Use only letters, numbers, and periods.",
+            )
+        ],
+    )
+    full_name = forms.CharField(max_length=150, label="Full name")
+    email = forms.EmailField(label="Email address")
+    is_active = forms.BooleanField(
+        required=False,
+        label="Active account",
+    )
+
+    def __init__(self, *args, learner, **kwargs):
+        self.learner = learner
+        kwargs.setdefault(
+            "initial",
+            {
+                "username": learner.username,
+                "full_name": learner.get_full_name() or learner.username,
+                "email": learner.email,
+                "is_active": learner.is_active,
+            },
+        )
+        super().__init__(*args, **kwargs)
+        for name, field in self.fields.items():
+            if name != "is_active":
+                field.widget.attrs["class"] = "form-control"
+
+    def clean_username(self):
+        username = self.cleaned_data["username"].strip()
+        username_lower = username.lower()
+        if (
+            User.objects.exclude(pk=self.learner.pk)
+            .alias(username_lower=Lower("username"), email_lower=Lower("email"))
+            .filter(Q(username_lower=username_lower) | Q(email_lower=username_lower))
+            .exists()
+        ):
+            raise ValidationError("That username is already in use.")
+        return username
+
+    def clean_full_name(self):
+        full_name = " ".join(self.cleaned_data["full_name"].split())
+        if not full_name:
+            raise ValidationError("Enter the learner's full name.")
+        return full_name
+
+    def clean_email(self):
+        email = self.cleaned_data["email"].strip().lower()
+        if (
+            User.objects.exclude(pk=self.learner.pk)
+            .alias(email_lower=Lower("email"), username_lower=Lower("username"))
+            .filter(Q(email_lower=email) | Q(username_lower=email))
+            .exists()
+        ):
+            raise ValidationError("An account with this email already exists.")
+        return email
+
+    def save(self):
+        first_name, *rest = self.cleaned_data["full_name"].split(maxsplit=1)
+        last_name = rest[0] if rest else ""
+        self.learner.username = self.cleaned_data["username"]
+        self.learner.first_name = first_name
+        self.learner.last_name = last_name
+        self.learner.email = self.cleaned_data["email"]
+        self.learner.is_active = bool(self.cleaned_data.get("is_active"))
+        self.learner.save(
+            update_fields=("username", "first_name", "last_name", "email", "is_active")
+        )
+        return self.learner

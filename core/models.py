@@ -392,3 +392,307 @@ class PhraseRequest(models.Model):
 
     def __str__(self):
         return f"{self.requested_phrase} — {self.get_status_display()}"
+
+
+class Quiz(models.Model):
+    lesson = models.ForeignKey(Lesson, on_delete=models.CASCADE, related_name="quizzes")
+    title = models.CharField(max_length=160)
+    slug = models.SlugField(max_length=180, unique=True, blank=True)
+    description = models.CharField(max_length=300, blank=True)
+    pass_score = models.PositiveSmallIntegerField(
+        default=70, validators=[MinValueValidator(1), MaxValueValidator(100)]
+    )
+    xp_reward = models.PositiveSmallIntegerField(
+        default=25, validators=[MinValueValidator(1), MaxValueValidator(500)]
+    )
+    is_published = models.BooleanField(default=False)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="created_quizzes",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["lesson__position", "title"]
+        verbose_name_plural = "quizzes"
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(pass_score__gte=1, pass_score__lte=100),
+                name="core_quiz_pass_score_range",
+            ),
+            models.CheckConstraint(
+                condition=Q(xp_reward__gte=1, xp_reward__lte=500),
+                name="core_quiz_xp_reward_range",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["is_published", "lesson"],
+                name="core_quiz_pub_lesson_idx",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = _unique_slug(Quiz, self.title, self.pk, "quiz")
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.title} ({self.lesson.title})"
+
+
+class QuizQuestion(models.Model):
+    class Choice(models.TextChoices):
+        A = "A", "Option A"
+        B = "B", "Option B"
+        C = "C", "Option C"
+        D = "D", "Option D"
+
+    quiz = models.ForeignKey(Quiz, on_delete=models.CASCADE, related_name="questions")
+    prompt = models.CharField(max_length=300)
+    option_a = models.CharField(max_length=200)
+    option_b = models.CharField(max_length=200)
+    option_c = models.CharField(max_length=200)
+    option_d = models.CharField(max_length=200)
+    correct_answer = models.CharField(max_length=1, choices=Choice.choices)
+    explanation = models.CharField(max_length=400, blank=True)
+    position = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "id"]
+        indexes = [
+            models.Index(
+                fields=["quiz", "position", "id"],
+                name="core_quizq_quiz_pos_idx",
+            ),
+        ]
+
+    def get_option_text(self, choice):
+        return {
+            self.Choice.A: self.option_a,
+            self.Choice.B: self.option_b,
+            self.Choice.C: self.option_c,
+            self.Choice.D: self.option_d,
+        }.get(choice, "")
+
+    def clean(self):
+        super().clean()
+        options = [
+            ("option_a", (self.option_a or "").strip()),
+            ("option_b", (self.option_b or "").strip()),
+            ("option_c", (self.option_c or "").strip()),
+            ("option_d", (self.option_d or "").strip()),
+        ]
+        seen = {}
+        errors = {}
+        for field_name, val in options:
+            setattr(self, field_name, val)
+            if val:
+                key = val.casefold()
+                if key in seen:
+                    errors[field_name] = "Each answer option must be unique."
+                else:
+                    seen[key] = field_name
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self):
+        return f"{self.prompt} ({self.quiz.title})"
+
+
+class QuizAttempt(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="quiz_attempts",
+    )
+    quiz = models.ForeignKey(Quiz, on_delete=models.CASCADE, related_name="attempts")
+    score = models.PositiveSmallIntegerField(
+        default=0, validators=[MaxValueValidator(100)]
+    )
+    correct_count = models.PositiveSmallIntegerField(default=0)
+    total_questions = models.PositiveSmallIntegerField(default=0)
+    passed = models.BooleanField(default=False)
+    xp_awarded = models.PositiveSmallIntegerField(default=0)
+    completed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-completed_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(score__lte=100),
+                name="core_quizattempt_score_lte_100",
+            ),
+            models.CheckConstraint(
+                condition=Q(correct_count__lte=F("total_questions")),
+                name="core_quizattempt_correct_lte_total",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["user", "-completed_at"], name="core_quiza_user_at_idx"),
+            models.Index(fields=["quiz", "-completed_at"], name="core_quiza_quiz_at_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.user.username} — {self.quiz.title} ({self.score}%)"
+
+
+class QuizAnswer(models.Model):
+    attempt = models.ForeignKey(
+        QuizAttempt, on_delete=models.CASCADE, related_name="answers"
+    )
+    question = models.ForeignKey(
+        QuizQuestion, on_delete=models.CASCADE, related_name="attempt_answers"
+    )
+    selected_answer = models.CharField(
+        max_length=1, choices=QuizQuestion.Choice.choices
+    )
+    is_correct = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("attempt", "question"),
+                name="core_unique_quiz_answer",
+            ),
+        ]
+
+
+class GrammarExercise(models.Model):
+    class ExerciseType(models.TextChoices):
+        COMPLETE_PHRASE = "COMPLETE_PHRASE", "Complete the phrase"
+        TRANSLATE = "TRANSLATE", "Translate to Cebuano"
+        WORD_ORDER = "WORD_ORDER", "Word order"
+        PARTICLE = "PARTICLE", "Choose the particle"
+
+    title = models.CharField(max_length=160)
+    slug = models.SlugField(max_length=180, unique=True, blank=True)
+    category = models.ForeignKey(
+        LessonCategory, on_delete=models.PROTECT, related_name="grammar_exercises"
+    )
+    lesson = models.ForeignKey(
+        Lesson,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="grammar_exercises",
+    )
+    exercise_type = models.CharField(
+        max_length=24,
+        choices=ExerciseType.choices,
+        default=ExerciseType.COMPLETE_PHRASE,
+    )
+    difficulty = models.CharField(
+        max_length=12,
+        choices=Lesson.Difficulty.choices,
+        default=Lesson.Difficulty.BEGINNER,
+    )
+    prompt = models.TextField()
+    correct_answer = models.CharField(max_length=240)
+    explanation = models.TextField()
+    position = models.PositiveIntegerField(default=0)
+    is_published = models.BooleanField(default=False)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="created_grammar_exercises",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["position", "title"]
+        indexes = [
+            models.Index(
+                fields=["is_published", "category", "position"],
+                name="core_grammar_pub_cat_pos_idx",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = _unique_slug(GrammarExercise, self.title, self.pk, "exercise")
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.title
+
+
+class GrammarExerciseAttempt(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="grammar_attempts",
+    )
+    exercise = models.ForeignKey(
+        GrammarExercise, on_delete=models.CASCADE, related_name="attempts"
+    )
+    submitted_answer = models.CharField(max_length=240)
+    is_correct = models.BooleanField(default=False)
+    attempted_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-attempted_at"]
+        indexes = [
+            models.Index(
+                fields=["user", "-attempted_at"],
+                name="core_gramatt_user_at_idx",
+            ),
+        ]
+
+
+class LearnerFeedback(models.Model):
+    class Topic(models.TextChoices):
+        LISTENING = "LISTENING", "Listening experience"
+        LESSONS = "LESSONS", "Lessons & content"
+        PHRASEBOOK = "PHRASEBOOK", "Phrasebook"
+        QUIZZES = "QUIZZES", "Quizzes & grammar"
+        GENERAL = "GENERAL", "General suggestion"
+
+    class Status(models.TextChoices):
+        OPEN = "OPEN", "Open"
+        IN_REVIEW = "IN_REVIEW", "In review"
+        RESOLVED = "RESOLVED", "Resolved"
+
+    submitted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="feedback_messages",
+    )
+    subject = models.CharField(max_length=160)
+    topic = models.CharField(
+        max_length=20, choices=Topic.choices, default=Topic.GENERAL
+    )
+    message = models.TextField(max_length=2000)
+    status = models.CharField(
+        max_length=12, choices=Status.choices, default=Status.OPEN
+    )
+    internal_note = models.TextField(max_length=1000, blank=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_feedback",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["status", "-created_at"]
+        indexes = [
+            models.Index(
+                fields=["status", "-created_at"],
+                name="core_feedback_stat_at_idx",
+            ),
+            models.Index(
+                fields=["submitted_by", "-created_at"],
+                name="core_feedback_user_at_idx",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.subject} ({self.get_status_display()})"

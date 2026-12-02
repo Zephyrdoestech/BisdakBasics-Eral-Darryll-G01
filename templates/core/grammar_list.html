@@ -1,0 +1,62 @@
+{% extends "core/_learner_shell.html" %}
+{% load static %}
+
+{% block title %}Grammar practice | Bisdak Basics{% endblock %}
+
+{% block learner_content %}
+<p class="lessons-eyebrow">Everyday patterns</p>
+<h1>Grammar exercises</h1>
+<p class="lessons-intro">Turn Cebuano sentence patterns into practical, everyday practice. {{ solved_count }} of {{ total_count }} solved (+10 XP each).</p>
+
+<nav class="phrase-categories" aria-label="Filter grammar by category">
+  <a class="{% if not selected_category %}is-active{% endif %}" href="{% url 'core:grammar_list' %}{% if selected_type %}?type={{ selected_type }}{% endif %}">All topics</a>
+  {% for cat in categories %}
+    <a class="{% if selected_category == cat.slug %}is-active{% endif %}" href="?category={{ cat.slug }}{% if selected_type %}&amp;type={{ selected_type }}{% endif %}">{{ cat.name }}</a>
+  {% endfor %}
+</nav>
+
+<nav class="phrase-categories" aria-label="Filter grammar by exercise type">
+  <a class="{% if not selected_type %}is-active{% endif %}" href="{% url 'core:grammar_list' %}{% if selected_category %}?category={{ selected_category }}{% endif %}">All types</a>
+  {% for val, label in exercise_types %}
+    <a class="{% if selected_type == val %}is-active{% endif %}" href="?type={{ val }}{% if selected_category %}&amp;category={{ selected_category }}{% endif %}">{{ label }}</a>
+  {% endfor %}
+</nav>
+
+<div class="grammar-grid">
+  {% for ex in exercises %}
+    <article class="grammar-card{% if ex.is_solved %} is-solved{% endif %}" data-grammar-card>
+      <div class="grammar-card__top">
+        <span>{{ ex.category.name }} · {{ ex.get_exercise_type_display }}</span>
+        {% if ex.is_solved %}
+          <span class="status-pill status-pill--success" data-grammar-badge>✓ Solved</span>
+        {% else %}
+          <span class="status-pill status-pill--info" data-grammar-badge>{{ ex.get_difficulty_display }}</span>
+        {% endif %}
+      </div>
+      <h2>{{ ex.title }}</h2>
+      <p class="grammar-card__prompt">{{ ex.prompt }}</p>
+      <form method="post" action="{% url 'core:grammar_submit' ex.slug %}" class="grammar-form" data-grammar-form>
+        {% csrf_token %}
+        <label class="visually-hidden" for="answer-{{ ex.id }}">Your Cebuano answer</label>
+        <div class="grammar-form__row">
+          <input id="answer-{{ ex.id }}" class="form-control" type="text" name="submitted_answer" value="{% if ex.latest_attempt %}{{ ex.latest_attempt.submitted_answer }}{% endif %}" placeholder="Type your Cebuano answer" maxlength="240" required>
+          <button class="lessons-button lessons-button--primary" type="submit">Check</button>
+        </div>
+      </form>
+      <div class="grammar-feedback" data-grammar-feedback aria-live="polite">
+        {% if ex.latest_attempt %}
+          {% if ex.latest_attempt.is_correct %}
+            <p class="grammar-feedback--ok"><strong>Sakto!</strong> {{ ex.explanation }}</p>
+          {% else %}
+            <p class="grammar-feedback--retry"><strong>Not quite.</strong> Expected: “{{ ex.correct_answer }}”. {{ ex.explanation }}</p>
+          {% endif %}
+        {% endif %}
+      </div>
+    </article>
+  {% empty %}
+    <p class="lessons-empty">No grammar exercises match this filter yet.</p>
+  {% endfor %}
+</div>
+{% endblock %}
+
+{% block scripts %}<script src="{% static 'js/quiz.js' %}" defer></script>{% endblock %}

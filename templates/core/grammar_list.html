@@ -37,6 +37,8 @@
       <p class="grammar-card__prompt">{{ ex.prompt }}</p>
       <form method="post" action="{% url 'core:grammar_submit' ex.slug %}" class="grammar-form" data-grammar-form>
         {% csrf_token %}
+        {% if selected_category %}<input type="hidden" name="category" value="{{ selected_category }}">{% endif %}
+        {% if selected_type %}<input type="hidden" name="type" value="{{ selected_type }}">{% endif %}
         <label class="visually-hidden" for="answer-{{ ex.id }}">Your Cebuano answer</label>
         <div class="grammar-form__row">
           <input id="answer-{{ ex.id }}" class="form-control" type="text" name="submitted_answer" value="{% if ex.latest_attempt %}{{ ex.latest_attempt.submitted_answer }}{% endif %}" placeholder="Type your Cebuano answer" maxlength="240" required>

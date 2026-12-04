@@ -169,6 +169,16 @@ def profile(request):
     for _, _, _, completed_at, _ in quiz_rows:
         if completed_at:
             activity_dates.add(timezone.localtime(completed_at).date())
+    for attempted_at in LessonAttempt.objects.filter(user=request.user).values_list(
+        "attempted_at", flat=True
+    ):
+        if attempted_at:
+            activity_dates.add(timezone.localtime(attempted_at).date())
+    for attempted_at in GrammarExerciseAttempt.objects.filter(
+        user=request.user
+    ).values_list("attempted_at", flat=True):
+        if attempted_at:
+            activity_dates.add(timezone.localtime(attempted_at).date())
 
     today = timezone.localdate()
     streak_days = 0

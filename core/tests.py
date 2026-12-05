@@ -1812,6 +1812,52 @@ class AuditFixAndQueryOptimizationTests(CoreHardeningBaseTestCase):
         self.assertEqual(grammar_resp.status_code, 200)
         self.assertLessEqual(len(grammar_ctx), 6)
 
+    def test_seed_demo_data_command_is_idempotent_and_populates_presentation_views(self):
+        from django.core.management import call_command
+
+        self.assertGreaterEqual(Quiz.objects.filter(is_published=True).count(), 6)
+        self.assertGreaterEqual(QuizQuestion.objects.count(), 30)
+        self.assertGreaterEqual(GrammarExercise.objects.filter(is_published=True).count(), 10)
+
+        call_command("seed_demo_data")
+        counts_first = (
+            User.objects.count(),
+            QuizAttempt.objects.count(),
+            GrammarExerciseAttempt.objects.count(),
+            PhraseRequest.objects.count(),
+            LearnerFeedback.objects.count(),
+        )
+        call_command("seed_demo_data")
+        counts_second = (
+            User.objects.count(),
+            QuizAttempt.objects.count(),
+            GrammarExerciseAttempt.objects.count(),
+            PhraseRequest.objects.count(),
+            LearnerFeedback.objects.count(),
+        )
+        self.assertEqual(counts_first, counts_second)
+
+        learner_test = User.objects.get(username="learner.test")
+        admin_test = User.objects.get(username="admin.test")
+
+        self.client.force_login(learner_test)
+        dash = self.client.get(reverse("core:learner_dashboard"))
+        self.assertEqual(dash.status_code, 200)
+        self.assertGreaterEqual(dash.context["completed_lesson_count"], 1)
+        self.assertGreaterEqual(dash.context["streak_days"], 1)
+        self.assertEqual(self.client.get(reverse("core:quiz_list")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("core:grammar_list")).status_code, 200)
+
+        self.client.force_login(admin_test)
+        admin_dash = self.client.get(reverse("core:admin_dashboard"))
+        self.assertEqual(admin_dash.status_code, 200)
+        self.assertGreaterEqual(admin_dash.context["pending_requests_count"], 2)
+        self.assertGreaterEqual(admin_dash.context["open_feedback_count"], 1)
+        admin_rep = self.client.get(reverse("core:admin_reports"))
+        self.assertEqual(admin_rep.status_code, 200)
+        self.assertGreater(admin_rep.context["report"]["total_started"], 0)
+        self.assertIsNotNone(admin_rep.context["report"]["overall_quiz_avg"])
+
 
 class ProductionSettingsTests(SimpleTestCase):
     def test_security_headers_and_csrf_trusted_origins_configured(self):

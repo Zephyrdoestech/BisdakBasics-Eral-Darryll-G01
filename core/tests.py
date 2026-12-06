@@ -1858,6 +1858,50 @@ class AuditFixAndQueryOptimizationTests(CoreHardeningBaseTestCase):
         self.assertGreater(admin_rep.context["report"]["total_started"], 0)
         self.assertIsNotNone(admin_rep.context["report"]["overall_quiz_avg"])
 
+    def test_profile_learning_goal_dropdown_and_strict_validation(self):
+        profile, _ = Profile.objects.get_or_create(user=self.learner_a)
+        profile.learning_goal = "Practice 15 minutes daily"
+        profile.save(update_fields=["learning_goal"])
+
+        self.client.force_login(self.learner_a)
+        page = self.client.get(reverse("accounts:profile"))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, '<select name="learning_goal"')
+        self.assertContains(page, 'value="15 min daily" selected')
+
+        bad = self.client.post(
+            reverse("accounts:profile"),
+            {
+                "full_name": "Alpha Learner",
+                "email": self.learner_a.email,
+                "learning_goal": "999 arbitrary text",
+            },
+        )
+        self.assertEqual(bad.status_code, 200)
+        self.assertTrue(bad.context["form"].errors.get("learning_goal"))
+        profile.refresh_from_db()
+        self.assertEqual(profile.learning_goal, "Practice 15 minutes daily")
+
+        good = self.client.post(
+            reverse("accounts:profile"),
+            {
+                "full_name": "Alpha Learner",
+                "email": self.learner_a.email,
+                "learning_goal": "20 min daily",
+            },
+        )
+        self.assertRedirects(good, reverse("accounts:profile"))
+        profile.refresh_from_db()
+        self.assertEqual(profile.learning_goal, "20 min daily")
+
+    def test_learning_path_includes_connecting_dots_trail_svg(self):
+        self.client.force_login(self.learner_a)
+        for route in ("core:lesson_list", "core:learner_dashboard"):
+            resp = self.client.get(reverse(route))
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, "data-duopath-trail")
+            self.assertContains(resp, "duopath-trail-svg")
+
 
 class ProductionSettingsTests(SimpleTestCase):
     def test_security_headers_and_csrf_trusted_origins_configured(self):

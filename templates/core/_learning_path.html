@@ -6,6 +6,7 @@
 
   <div class="duopath-stage">
     <div class="duopath-track">
+      <svg class="duopath-trail-svg" data-duopath-trail aria-hidden="true"></svg>
       {% for item in path_items %}
         <div class="duopath-node-wrap duopath-node-wrap--{{ item.kind }} duopath-node-wrap--{{ item.state }}" style="--offset: {{ item.offset_px }}px;">
           {% if item.kind == "lesson" %}

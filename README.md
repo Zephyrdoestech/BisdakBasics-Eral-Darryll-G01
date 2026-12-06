@@ -39,11 +39,11 @@ Use these non-privileged test credentials to verify both roles on the live site:
 
 - Python 3.10+
 - Django 5.2
-- PostgreSQL (Supabase hosted PostgreSQL in production)
+- PostgreSQL (Supabase hosted PostgreSQL in production), with automatic local SQLite (`db.sqlite3`) backup fallback when `DATABASE_URL` is omitted or PostgreSQL is unreachable
 - WhiteNoise + Gunicorn on Render
 - Supabase Storage (`lesson-audio` bucket) for uploaded audio files
 
-SQLite is not supported. The application requires a PostgreSQL `DATABASE_URL`.
+PostgreSQL is the primary database; if `DATABASE_URL` is omitted or PostgreSQL cannot be reached (and `DB_SQLITE_FALLBACK=True`), the application automatically falls back to `db.sqlite3`.
 
 ## Run Locally
 
@@ -80,7 +80,7 @@ Ensure `.env` points `DATABASE_URL` to a PostgreSQL user with `CREATEDB` permiss
 python manage.py test core accounts
 ```
 
-The test suite (`core/tests.py`) runs **61 automated tests** covering:
+The test suite (`core/tests.py`) runs **62 automated tests** covering:
 - Production settings & security headers (`CSRF_TRUSTED_ORIGINS`, `SECURE_HSTS_SECONDS`, `SECURE_CONTENT_TYPE_NOSNIFF`, `X_FRAME_OPTIONS`, `SESSION_COOKIE_HTTPONLY`).
 - Server-side validation, PostgreSQL constraints, atomic transactions, and delete confirmations.
 - Role-based access control (learner vs. administrator isolation, cross-user 404s, POST-only mutations, custom 403/404/500 pages).

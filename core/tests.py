@@ -1873,3 +1873,28 @@ class ProductionSettingsTests(SimpleTestCase):
                 f"https://{settings.RENDER_EXTERNAL_HOSTNAME}",
                 settings.CSRF_TRUSTED_ORIGINS,
             )
+
+    def test_database_url_routing_and_sqlite_fallback(self):
+        from pathlib import Path
+        from config.settings import BASE_DIR, _configure_database
+
+        empty_cfg = _configure_database("")
+        self.assertEqual(empty_cfg["ENGINE"], "django.db.backends.sqlite3")
+        self.assertEqual(Path(empty_cfg["NAME"]), BASE_DIR / "db.sqlite3")
+
+        sqlite_cfg = _configure_database("sqlite:///backup.sqlite3")
+        self.assertEqual(sqlite_cfg["ENGINE"], "django.db.backends.sqlite3")
+
+        pg_url = "postgresql://user:pass@localhost:5433/bisdak_basics"
+        with patch("config.settings._postgres_is_reachable", return_value=True):
+            pg_cfg = _configure_database(pg_url, allow_sqlite_fallback=True)
+        self.assertEqual(pg_cfg["ENGINE"], "django.db.backends.postgresql")
+        self.assertTrue(pg_cfg["CONN_HEALTH_CHECKS"])
+
+        with patch("config.settings._postgres_is_reachable", return_value=False):
+            fallback_cfg = _configure_database(pg_url, allow_sqlite_fallback=True)
+        self.assertEqual(fallback_cfg["ENGINE"], "django.db.backends.sqlite3")
+
+        with patch("config.settings._postgres_is_reachable", return_value=False):
+            strict_pg_cfg = _configure_database(pg_url, allow_sqlite_fallback=False)
+        self.assertEqual(strict_pg_cfg["ENGINE"], "django.db.backends.postgresql")

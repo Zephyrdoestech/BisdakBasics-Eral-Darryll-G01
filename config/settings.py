@@ -1,9 +1,12 @@
 """Django settings for Bisdak Basics."""
 
+import logging
 from pathlib import Path
 
 import environ
 from django.core.exceptions import ImproperlyConfigured
+
+logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -29,19 +32,62 @@ RENDER_EXTERNAL_URL = env("RENDER_EXTERNAL_URL", default="").rstrip("/")
 if RENDER_EXTERNAL_URL and RENDER_EXTERNAL_URL not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append(RENDER_EXTERNAL_URL)
 
-DATABASE_URL = env("DATABASE_URL", default="")
-if not DATABASE_URL:
-    raise ImproperlyConfigured("Set DATABASE_URL to a PostgreSQL connection URL in .env.")
-if not DATABASE_URL.startswith(("postgres://", "postgresql://")):
-    raise ImproperlyConfigured("DATABASE_URL must use PostgreSQL; SQLite is not supported.")
+def _sqlite_database_config(name=None):
+    return {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": name or (BASE_DIR / "db.sqlite3"),
+    }
 
-DATABASES = {"default": env.db("DATABASE_URL")}
-DATABASES["default"]["CONN_MAX_AGE"] = env.int("DB_CONN_MAX_AGE", default=60)
-DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
-DATABASES["default"].setdefault("OPTIONS", {})
-DATABASES["default"]["OPTIONS"].setdefault(
-    "connect_timeout", env.int("DB_CONNECT_TIMEOUT", default=10)
-)
+
+def _postgres_is_reachable(database_url, timeout_seconds=3):
+    try:
+        import psycopg
+
+        with psycopg.connect(
+            database_url, connect_timeout=max(1, int(timeout_seconds))
+        ):
+            return True
+    except Exception as exc:
+        logger.warning(
+            "PostgreSQL is unreachable (%s); using SQLite backup.", exc
+        )
+        return False
+
+
+def _configure_database(database_url, allow_sqlite_fallback=True, check_timeout=3):
+    url = (database_url or "").strip()
+
+    if url.startswith(("postgres://", "postgresql://")):
+        pg_config = env.db_url_config(url)
+        pg_config["CONN_MAX_AGE"] = env.int("DB_CONN_MAX_AGE", default=60)
+        pg_config["CONN_HEALTH_CHECKS"] = True
+        pg_config.setdefault("OPTIONS", {})
+        pg_config["OPTIONS"].setdefault(
+            "connect_timeout", env.int("DB_CONNECT_TIMEOUT", default=10)
+        )
+        if not allow_sqlite_fallback or _postgres_is_reachable(
+            url, timeout_seconds=check_timeout
+        ):
+            return pg_config
+        return _sqlite_database_config()
+
+    if url.startswith("sqlite://"):
+        return env.db_url_config(url)
+
+    return _sqlite_database_config()
+
+
+DATABASE_URL = env("DATABASE_URL", default="").strip()
+DB_SQLITE_FALLBACK = env.bool("DB_SQLITE_FALLBACK", default=True)
+DB_FALLBACK_CHECK_TIMEOUT = env.int("DB_FALLBACK_CHECK_TIMEOUT", default=3)
+
+DATABASES = {
+    "default": _configure_database(
+        DATABASE_URL,
+        allow_sqlite_fallback=DB_SQLITE_FALLBACK,
+        check_timeout=DB_FALLBACK_CHECK_TIMEOUT,
+    )
+}
 
 SUPABASE_URL = env("SUPABASE_URL", default="")
 SUPABASE_SERVICE_ROLE_KEY = env("SUPABASE_SERVICE_ROLE_KEY", default="")

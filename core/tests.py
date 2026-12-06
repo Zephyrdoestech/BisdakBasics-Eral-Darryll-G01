@@ -1671,6 +1671,193 @@ class AuditFixAndQueryOptimizationTests(CoreHardeningBaseTestCase):
         take_resp = self.client.get(reverse("core:quiz_take", args=[quiz.slug]))
         self.assertContains(take_resp, 'aria-valuenow="50"')
 
+    def test_report_focus_message_ignores_unstarted_lessons_when_others_started(self):
+        Lesson.objects.create(
+            category=self.lesson_category,
+            title="Unstarted Second Lesson",
+            situation="At the pier",
+            summary="Zero learners started.",
+            cebuano_text="Asa ang pantalan?",
+            english_translation="Where is the pier?",
+            position=50,
+            is_published=True,
+            created_by=self.admin_user,
+        )
+        LessonProgress.objects.create(user=self.learner_a, lesson=self.published_lesson)
+
+        self.client.force_login(self.admin_user)
+        resp = self.client.get(reverse("core:admin_reports"))
+        self.assertEqual(resp.status_code, 200)
+        focus_msg = resp.context["report"]["focus_message"]
+        self.assertIn(self.published_lesson.title, focus_msg)
+        self.assertNotIn("Learners have not started these lessons", focus_msg)
+
+    def test_profile_and_dashboard_streak_match_for_grammar_activity(self):
+        exercise = GrammarExercise.objects.create(
+            title="Daily Streak Grammar",
+            category=self.lesson_category,
+            exercise_type=GrammarExercise.ExerciseType.PARTICLE,
+            prompt="Question particle",
+            correct_answer="ba",
+            explanation="ba marks questions.",
+            is_published=True,
+            created_by=self.admin_user,
+        )
+        GrammarExerciseAttempt.objects.create(
+            user=self.learner_a,
+            exercise=exercise,
+            submitted_answer="ba",
+            is_correct=True,
+        )
+        self.client.force_login(self.learner_a)
+        dash = self.client.get(reverse("core:learner_dashboard"))
+        prof = self.client.get(reverse("accounts:profile"))
+        self.assertEqual(dash.context["streak_days"], 1)
+        self.assertEqual(prof.context["streak_days"], 1)
+
+    def test_grammar_ajax_submit_respects_active_category_filter(self):
+        other_cat = LessonCategory.objects.create(name="Filtered Out Cat")
+        ex1 = GrammarExercise.objects.create(
+            title="Cat One Exercise",
+            category=self.lesson_category,
+            exercise_type=GrammarExercise.ExerciseType.PARTICLE,
+            prompt="P1",
+            correct_answer="ba",
+            explanation="E1",
+            is_published=True,
+            created_by=self.admin_user,
+        )
+        GrammarExercise.objects.create(
+            title="Cat Two Exercise",
+            category=other_cat,
+            exercise_type=GrammarExercise.ExerciseType.PARTICLE,
+            prompt="P2",
+            correct_answer="na",
+            explanation="E2",
+            is_published=True,
+            created_by=self.admin_user,
+        )
+        self.client.force_login(self.learner_a)
+        resp = self.client.post(
+            reverse("core:grammar_submit", args=[ex1.slug]),
+            {"submitted_answer": "ba", "category": self.lesson_category.slug},
+            HTTP_ACCEPT="application/json",
+        )
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.json()
+        self.assertTrue(payload["is_correct"])
+        self.assertEqual(payload["solved_count"], 1)
+        self.assertEqual(payload["total_count"], 1)
+
+    def test_quiz_on_unpublished_lesson_hidden_and_blocked(self):
+        draft_quiz = Quiz.objects.create(
+            lesson=self.draft_lesson,
+            title="Draft Lesson Quiz",
+            is_published=True,
+            created_by=self.admin_user,
+        )
+        QuizQuestion.objects.create(
+            quiz=draft_quiz,
+            prompt="Q1",
+            option_a="A1",
+            option_b="B1",
+            option_c="C1",
+            option_d="D1",
+            correct_answer="A",
+            position=1,
+        )
+        self.client.force_login(self.learner_a)
+        list_resp = self.client.get(reverse("core:quiz_list"))
+        self.assertNotContains(list_resp, "Draft Lesson Quiz")
+        take_resp = self.client.get(reverse("core:quiz_take", args=[draft_quiz.slug]))
+        self.assertEqual(take_resp.status_code, 404)
+
+    def test_supabase_audio_storage_respects_max_length_and_posix_paths(self):
+        from .storage import SupabaseAudioStorage
+
+        storage = SupabaseAudioStorage()
+        storage.local = None
+        long_name = "lesson-audio/phrases/" + ("a" * 90) + ".mp3"
+        available = storage.get_available_name(long_name, max_length=100)
+        self.assertLessEqual(len(available), 100)
+        self.assertNotIn("\\", available)
+        self.assertTrue(available.endswith(".mp3"))
+
+    def test_lesson_list_category_filter_and_grammar_list_query_counts(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        GrammarExercise.objects.create(
+            title="Query Count Exercise",
+            category=self.lesson_category,
+            exercise_type=GrammarExercise.ExerciseType.PARTICLE,
+            prompt="P",
+            correct_answer="ba",
+            explanation="E",
+            is_published=True,
+            created_by=self.admin_user,
+        )
+        self.client.force_login(self.learner_a)
+        with CaptureQueriesContext(connection) as lesson_ctx:
+            lesson_resp = self.client.get(
+                reverse("core:lesson_list"),
+                {"category": self.lesson_category.slug},
+            )
+        self.assertEqual(lesson_resp.status_code, 200)
+        self.assertContains(lesson_resp, self.published_lesson.title)
+        self.assertLessEqual(len(lesson_ctx), 6)
+
+        with CaptureQueriesContext(connection) as grammar_ctx:
+            grammar_resp = self.client.get(reverse("core:grammar_list"))
+        self.assertEqual(grammar_resp.status_code, 200)
+        self.assertLessEqual(len(grammar_ctx), 6)
+
+    def test_seed_demo_data_command_is_idempotent_and_populates_presentation_views(self):
+        from django.core.management import call_command
+
+        self.assertGreaterEqual(Quiz.objects.filter(is_published=True).count(), 6)
+        self.assertGreaterEqual(QuizQuestion.objects.count(), 30)
+        self.assertGreaterEqual(GrammarExercise.objects.filter(is_published=True).count(), 10)
+
+        call_command("seed_demo_data")
+        counts_first = (
+            User.objects.count(),
+            QuizAttempt.objects.count(),
+            GrammarExerciseAttempt.objects.count(),
+            PhraseRequest.objects.count(),
+            LearnerFeedback.objects.count(),
+        )
+        call_command("seed_demo_data")
+        counts_second = (
+            User.objects.count(),
+            QuizAttempt.objects.count(),
+            GrammarExerciseAttempt.objects.count(),
+            PhraseRequest.objects.count(),
+            LearnerFeedback.objects.count(),
+        )
+        self.assertEqual(counts_first, counts_second)
+
+        learner_test = User.objects.get(username="learner.test")
+        admin_test = User.objects.get(username="admin.test")
+
+        self.client.force_login(learner_test)
+        dash = self.client.get(reverse("core:learner_dashboard"))
+        self.assertEqual(dash.status_code, 200)
+        self.assertGreaterEqual(dash.context["completed_lesson_count"], 1)
+        self.assertGreaterEqual(dash.context["streak_days"], 1)
+        self.assertEqual(self.client.get(reverse("core:quiz_list")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("core:grammar_list")).status_code, 200)
+
+        self.client.force_login(admin_test)
+        admin_dash = self.client.get(reverse("core:admin_dashboard"))
+        self.assertEqual(admin_dash.status_code, 200)
+        self.assertGreaterEqual(admin_dash.context["pending_requests_count"], 2)
+        self.assertGreaterEqual(admin_dash.context["open_feedback_count"], 1)
+        admin_rep = self.client.get(reverse("core:admin_reports"))
+        self.assertEqual(admin_rep.status_code, 200)
+        self.assertGreater(admin_rep.context["report"]["total_started"], 0)
+        self.assertIsNotNone(admin_rep.context["report"]["overall_quiz_avg"])
+
 
 class ProductionSettingsTests(SimpleTestCase):
     def test_security_headers_and_csrf_trusted_origins_configured(self):
@@ -1680,8 +1867,34 @@ class ProductionSettingsTests(SimpleTestCase):
         self.assertEqual(settings.X_FRAME_OPTIONS, "DENY")
         self.assertTrue(settings.SESSION_COOKIE_HTTPONLY)
         self.assertIsInstance(settings.CSRF_TRUSTED_ORIGINS, list)
+        self.assertIsInstance(settings.SECURE_HSTS_SECONDS, int)
         if settings.RENDER_EXTERNAL_HOSTNAME:
             self.assertIn(
                 f"https://{settings.RENDER_EXTERNAL_HOSTNAME}",
                 settings.CSRF_TRUSTED_ORIGINS,
             )
+
+    def test_database_url_routing_and_sqlite_fallback(self):
+        from pathlib import Path
+        from config.settings import BASE_DIR, _configure_database
+
+        empty_cfg = _configure_database("")
+        self.assertEqual(empty_cfg["ENGINE"], "django.db.backends.sqlite3")
+        self.assertEqual(Path(empty_cfg["NAME"]), BASE_DIR / "db.sqlite3")
+
+        sqlite_cfg = _configure_database("sqlite:///backup.sqlite3")
+        self.assertEqual(sqlite_cfg["ENGINE"], "django.db.backends.sqlite3")
+
+        pg_url = "postgresql://user:pass@localhost:5433/bisdak_basics"
+        with patch("config.settings._postgres_is_reachable", return_value=True):
+            pg_cfg = _configure_database(pg_url, allow_sqlite_fallback=True)
+        self.assertEqual(pg_cfg["ENGINE"], "django.db.backends.postgresql")
+        self.assertTrue(pg_cfg["CONN_HEALTH_CHECKS"])
+
+        with patch("config.settings._postgres_is_reachable", return_value=False):
+            fallback_cfg = _configure_database(pg_url, allow_sqlite_fallback=True)
+        self.assertEqual(fallback_cfg["ENGINE"], "django.db.backends.sqlite3")
+
+        with patch("config.settings._postgres_is_reachable", return_value=False):
+            strict_pg_cfg = _configure_database(pg_url, allow_sqlite_fallback=False)
+        self.assertEqual(strict_pg_cfg["ENGINE"], "django.db.backends.postgresql")

@@ -1,49 +1,11 @@
-{% extends "base.html" %}
+{% extends "core/_learner_shell.html" %}
 {% load static %}
 
 {% block title %}Your learning dashboard | Bisdak Basics{% endblock %}
-{% block body_class %}lessons-page learner-dashboard-page{% endblock %}
+{% block page_body_class %}learner-dashboard-page{% endblock %}
+{% block main_class %}learner-dashboard-main{% endblock %}
 
-{% block content %}
-<header class="lessons-header">
-  <a class="lessons-brand" href="{% url 'core:learner_dashboard' %}">
-    <span class="lessons-brand__mark"><img src="{% static 'images/figma-bito-header.svg' %}" alt="" width="53" height="41" decoding="async"></span>
-    <span>Bisdak Basics</span>
-  </a>
-  <p class="lessons-header__tagline">Your everyday Cebuano</p>
-  <a class="lessons-profile" href="{% url 'accounts:profile' %}">My Profile</a>
-  <nav class="lessons-mobile-nav" aria-label="Learner navigation">
-    <a href="{% url 'core:learner_dashboard' %}" aria-current="page">Dashboard</a>
-    <a href="{% url 'core:lesson_list' %}">Lessons</a>
-    <a href="{% url 'core:phrasebook' %}">Phrasebook</a>
-    <a href="{% url 'core:quiz_list' %}">Quizzes</a>
-    <a href="{% url 'core:grammar_list' %}">Grammar</a>
-    <a href="{% url 'core:learner_feedback' %}">Feedback</a>
-    <a href="{% url 'accounts:profile' %}">My Profile</a>
-  </nav>
-</header>
-
-<div class="lessons-layout">
-  <aside class="lessons-sidebar" aria-label="Learner navigation">
-    <p class="lessons-sidebar__label">Learn at your pace</p>
-    <nav class="lessons-sidebar__nav">
-      <a class="is-active" href="{% url 'core:learner_dashboard' %}" aria-current="page">Dashboard</a>
-      <a href="{% url 'core:lesson_list' %}">Lessons</a>
-      <a href="{% url 'core:phrasebook' %}">Phrasebook</a>
-      <a href="{% url 'core:quiz_list' %}">Quizzes</a>
-      <a href="{% url 'core:grammar_list' %}">Grammar</a>
-      <a href="{% url 'core:learner_feedback' %}">Feedback</a>
-      <a href="{% url 'accounts:profile' %}">My Profile</a>
-    </nav>
-    <p class="lessons-sidebar__quote">One small conversation<br>can open a new door.</p>
-    <a class="lessons-sidebar__back" href="{% url 'core:home' %}">Back to website <span aria-hidden="true">↗</span></a>
-    <form class="sidebar-logout" method="post" action="{% url 'accounts:logout' %}">
-      {% csrf_token %}
-      <button class="text-button" type="submit">Log out</button>
-    </form>
-  </aside>
-
-  <main class="lessons-main learner-dashboard-main" id="main-content">
+{% block learner_content %}
     {% if show_welcome_banner %}
       <div class="learner-feedback-banner" role="status">
         <p><span aria-hidden="true">✓</span> Your account is ready. Your first conversation is waiting.</p>
@@ -156,7 +118,5 @@
         </div>
       </article>
     </section>
-  </main>
-</div>
 {% endblock %}
 {% block scripts %}<script src="{% static 'js/learn_path.js' %}" defer></script>{% endblock %}

@@ -1,47 +1,8 @@
-{% extends "base.html" %}
+{% extends "core/_learner_shell.html" %}
 {% load static %}
 {% block title %}{{ lesson.title }} | Bisdak Basics{% endblock %}
-{% block body_class %}lessons-page{% endblock %}
-{% block content %}
-<header class="lessons-header">
-  <a class="lessons-brand" href="{% url 'core:learner_dashboard' %}">
-    <span class="lessons-brand__mark"><img src="{% static 'images/figma-bito-header.svg' %}" alt="" width="53" height="41" decoding="async"></span>
-    <span>Bisdak Basics</span>
-  </a>
-  <p class="lessons-header__tagline">Your everyday Cebuano</p>
-  <a class="lessons-profile" href="{% url 'accounts:profile' %}">My Profile</a>
-  <nav class="lessons-mobile-nav" aria-label="Learner navigation">
-    <a href="{% url 'core:learner_dashboard' %}">Dashboard</a>
-    <a href="{% url 'core:lesson_list' %}" aria-current="page">Lessons</a>
-    <a href="{% url 'core:phrasebook' %}">Phrasebook</a>
-    <a href="{% url 'core:quiz_list' %}">Quizzes</a>
-    <a href="{% url 'core:grammar_list' %}">Grammar</a>
-    <a href="{% url 'core:learner_feedback' %}">Feedback</a>
-    <a href="{% url 'accounts:profile' %}">My Profile</a>
-  </nav>
-</header>
-
-<div class="lessons-layout">
-  <aside class="lessons-sidebar" aria-label="Learner navigation">
-    <p class="lessons-sidebar__label">Learn at your pace</p>
-    <nav class="lessons-sidebar__nav">
-      <a href="{% url 'core:learner_dashboard' %}">Dashboard</a>
-      <a class="is-active" href="{% url 'core:lesson_list' %}" aria-current="page">Lessons</a>
-      <a href="{% url 'core:phrasebook' %}">Phrasebook</a>
-      <a href="{% url 'core:quiz_list' %}">Quizzes</a>
-      <a href="{% url 'core:grammar_list' %}">Grammar</a>
-      <a href="{% url 'core:learner_feedback' %}">Feedback</a>
-      <a href="{% url 'accounts:profile' %}">My Profile</a>
-    </nav>
-    <p class="lessons-sidebar__quote">One small conversation<br>can open a new door.</p>
-    <a class="lessons-sidebar__back" href="{% url 'core:home' %}">Back to website <span aria-hidden="true">↗</span></a>
-    <form class="sidebar-logout" method="post" action="{% url 'accounts:logout' %}">
-      {% csrf_token %}
-      <button class="text-button" type="submit">Log out</button>
-    </form>
-  </aside>
-
-  <main class="lessons-main lesson-detail-main" id="main-content">
+{% block main_class %}lesson-detail-main{% endblock %}
+{% block learner_content %}
     <a class="lessons-back" href="{% url 'core:lesson_list' %}">← Back to Learning Path</a>
     <p class="lessons-eyebrow">Lessons / {{ lesson.category.name }}</p>
     <h1>{{ lesson.title }}</h1>
@@ -229,7 +190,5 @@
         </div>
       </div>
     {% endif %}
-  </main>
-</div>
 {% endblock %}
 {% block scripts %}<script src="{% static 'js/lesson.js' %}" defer></script>{% endblock %}

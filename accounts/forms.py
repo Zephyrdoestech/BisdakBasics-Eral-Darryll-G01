@@ -1,3 +1,5 @@
+import re
+
 from django import forms
 from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
 from django.core.exceptions import ValidationError
@@ -7,13 +9,42 @@ from django.db.models.functions import Lower
 
 from .models import Profile, User
 
+LEARNING_GOAL_CHOICES = (
+    ("", "Choose a daily learning goal"),
+    ("5 min daily", "Casual · 5 min daily"),
+    ("10 min daily", "Regular · 10 min daily"),
+    ("15 min daily", "Steady · 15 min daily"),
+    ("20 min daily", "Focused · 20 min daily"),
+    ("30 min daily", "Intense · 30 min daily"),
+)
+_VALID_GOAL_VALUES = {value for value, _ in LEARNING_GOAL_CHOICES if value}
+_GOAL_MINUTES_RE = re.compile(r"(\d+)")
+
+
+def _normalize_learning_goal(value):
+    cleaned = " ".join((value or "").split())
+    if not cleaned:
+        return ""
+    if cleaned in _VALID_GOAL_VALUES:
+        return cleaned
+    match = _GOAL_MINUTES_RE.search(cleaned)
+    if match:
+        candidate = f"{int(match.group(1))} min daily"
+        if candidate in _VALID_GOAL_VALUES:
+            return candidate
+    return ""
+
 
 class ProfileForm(forms.Form):
     full_name = forms.CharField(max_length=150, label="Full name")
     email = forms.EmailField(label="Email address")
     contact_number = forms.CharField(max_length=32, required=False, label="Contact number")
     location = forms.CharField(max_length=150, required=False, label="Location")
-    learning_goal = forms.CharField(max_length=160, required=False, label="Learning goal")
+    learning_goal = forms.ChoiceField(
+        choices=LEARNING_GOAL_CHOICES,
+        required=False,
+        label="Learning goal",
+    )
 
     def __init__(self, *args, user, profile, **kwargs):
         self.user = user
@@ -23,7 +54,7 @@ class ProfileForm(forms.Form):
             "email": user.email,
             "contact_number": profile.contact_number,
             "location": profile.location,
-            "learning_goal": profile.learning_goal,
+            "learning_goal": _normalize_learning_goal(profile.learning_goal),
         })
         super().__init__(*args, **kwargs)
         for name, field in self.fields.items():
@@ -71,7 +102,7 @@ class ProfileForm(forms.Form):
         return " ".join(self.cleaned_data["location"].split())
 
     def clean_learning_goal(self):
-        return " ".join(self.cleaned_data["learning_goal"].split())
+        return (self.cleaned_data.get("learning_goal") or "").strip()
 
     def save(self):
         first_name, *remaining_names = self.cleaned_data["full_name"].split(maxsplit=1)

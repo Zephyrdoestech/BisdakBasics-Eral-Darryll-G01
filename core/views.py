@@ -726,22 +726,13 @@ def lesson_list(request):
         .order_by("name")
     )
     if category_slug:
-        category = get_object_or_404(
-            LessonCategory.objects.filter(
-                Exists(
-                    Lesson.objects.filter(category_id=OuterRef("pk"), is_published=True)
-                )
-            ),
-            slug=category_slug,
-        )
-        filtered_qs = (
-            Lesson.objects.filter(is_published=True, category=category)
-            .select_related("category")
-            .only("id", "title", "slug", "situation", "summary", "position", "category__name")
-            .order_by("position", "id")
-        )
+        category = next((c for c in categories if c.slug == category_slug), None)
+        if category is None:
+            raise Http404("No LessonCategory matches the given query.")
         nodes_by_id = path_data["lesson_nodes_by_id"]
-        for lesson in filtered_qs:
+        for lesson in path_data["published_lessons"]:
+            if lesson.category.slug != category.slug:
+                continue
             node = nodes_by_id.get(lesson.id, {})
             lesson.path_state = node.get("state", "locked")
             lesson.is_unlocked = node.get("is_unlocked", False)
@@ -1648,7 +1639,7 @@ def quiz_list(request):
     unlocked_ids = path_data["unlocked_lesson_ids"]
 
     quizzes = list(
-        Quiz.objects.filter(is_published=True)
+        Quiz.objects.filter(is_published=True, lesson__is_published=True)
         .select_related("lesson", "lesson__category")
         .annotate(question_count=Count("questions"))
         .filter(question_count__gt=0)
@@ -1692,6 +1683,7 @@ def quiz_take(request, slug):
         Quiz.objects.select_related("lesson", "lesson__category"),
         slug=slug,
         is_published=True,
+        lesson__is_published=True,
     )
     questions = list(quiz.questions.all())
     if not questions:
@@ -1858,16 +1850,15 @@ def grammar_list(request):
         exercise_type = ""
 
     exercises = list(exercises_qs)
-    solved_ids = set(
-        GrammarExerciseAttempt.objects.filter(
-            user=request.user, is_correct=True, exercise__in=exercises
-        ).values_list("exercise_id", flat=True)
-    )
+    solved_ids = set()
     latest_by_exercise = {}
-    for att in GrammarExerciseAttempt.objects.filter(
-        user=request.user, exercise__in=exercises
-    ).order_by("-attempted_at"):
-        latest_by_exercise.setdefault(att.exercise_id, att)
+    if exercises:
+        for att in GrammarExerciseAttempt.objects.filter(
+            user=request.user, exercise__in=exercises
+        ).order_by("-attempted_at"):
+            if att.is_correct:
+                solved_ids.add(att.exercise_id)
+            latest_by_exercise.setdefault(att.exercise_id, att)
 
     for ex in exercises:
         ex.is_solved = ex.id in solved_ids
@@ -1917,15 +1908,22 @@ def grammar_submit(request, slug):
     )
 
     if wants_json:
-        solved_count = (
-            GrammarExerciseAttempt.objects.filter(
-                user=request.user, is_correct=True, exercise__is_published=True
-            )
-            .values("exercise_id")
-            .distinct()
-            .count()
+        category_slug = (request.POST.get("category") or "").strip()
+        exercise_type = (request.POST.get("type") or "").strip()
+        if exercise_type not in GrammarExercise.ExerciseType.values:
+            exercise_type = ""
+        total_qs = GrammarExercise.objects.filter(is_published=True)
+        solved_qs = GrammarExerciseAttempt.objects.filter(
+            user=request.user, is_correct=True, exercise__is_published=True
         )
-        total_count = GrammarExercise.objects.filter(is_published=True).count()
+        if category_slug:
+            total_qs = total_qs.filter(category__slug=category_slug)
+            solved_qs = solved_qs.filter(exercise__category__slug=category_slug)
+        if exercise_type:
+            total_qs = total_qs.filter(exercise_type=exercise_type)
+            solved_qs = solved_qs.filter(exercise__exercise_type=exercise_type)
+        solved_count = solved_qs.values("exercise_id").distinct().count()
+        total_count = total_qs.count()
         return JsonResponse(
             {
                 "is_correct": is_correct,
@@ -2554,10 +2552,11 @@ def _build_report_data(period="all", category_slug=""):
         round(grammar_correct / grammar_total * 100) if grammar_total else None
     )
 
+    started_rows = [r for r in lesson_rows if r["started"] > 0]
     lowest_lesson = min(
-        lesson_rows, key=lambda r: r["completion_rate"], default=None
+        started_rows, key=lambda r: r["completion_rate"], default=None
     )
-    if lowest_lesson and lowest_lesson["started"] > 0:
+    if lowest_lesson:
         focus_message = (
             f'{lowest_lesson["title"]} currently has {lowest_lesson["completion_rate"]}% '
             f'completion ({lowest_lesson["completed"]} of {lowest_lesson["started"]} started learners). '

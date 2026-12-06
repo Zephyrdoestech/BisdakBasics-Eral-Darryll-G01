@@ -39,11 +39,11 @@ Use these non-privileged test credentials to verify both roles on the live site:
 
 - Python 3.10+
 - Django 5.2
-- PostgreSQL (Supabase hosted PostgreSQL in production)
+- PostgreSQL (Supabase hosted PostgreSQL in production), with automatic local SQLite (`db.sqlite3`) backup fallback when `DATABASE_URL` is omitted or PostgreSQL is unreachable
 - WhiteNoise + Gunicorn on Render
 - Supabase Storage (`lesson-audio` bucket) for uploaded audio files
 
-SQLite is not supported. The application requires a PostgreSQL `DATABASE_URL`.
+PostgreSQL is the primary database; if `DATABASE_URL` is omitted or PostgreSQL cannot be reached (and `DB_SQLITE_FALLBACK=True`), the application automatically falls back to `db.sqlite3`.
 
 ## Run Locally
 
@@ -80,8 +80,8 @@ Ensure `.env` points `DATABASE_URL` to a PostgreSQL user with `CREATEDB` permiss
 python manage.py test core accounts
 ```
 
-The test suite (`core/tests.py`) runs **54 automated tests** covering:
-- Production settings & security headers (`CSRF_TRUSTED_ORIGINS`, `SECURE_CONTENT_TYPE_NOSNIFF`, `X_FRAME_OPTIONS`, `SESSION_COOKIE_HTTPONLY`).
+The test suite (`core/tests.py`) runs **62 automated tests** covering:
+- Production settings & security headers (`CSRF_TRUSTED_ORIGINS`, `SECURE_HSTS_SECONDS`, `SECURE_CONTENT_TYPE_NOSNIFF`, `X_FRAME_OPTIONS`, `SESSION_COOKIE_HTTPONLY`).
 - Server-side validation, PostgreSQL constraints, atomic transactions, and delete confirmations.
 - Role-based access control (learner vs. administrator isolation, cross-user 404s, POST-only mutations, custom 403/404/500 pages).
 - Full learner & admin flows (registration, login, sequential learning path, quizzes & results, grammar exercises, phrasebook & requests, feedback queue, learner management, reports & CSV export, and query-count limits).
@@ -90,7 +90,7 @@ The test suite (`core/tests.py`) runs **54 automated tests** covering:
 
 1. **Provisioned Hosted PostgreSQL on Supabase:** Created a Supabase project, copied the **Session Pooler** PostgreSQL connection URI (`:5432`), and created a public `lesson-audio` Storage bucket (15 MB limit, audio MIME types) for uploaded native-speaker audio.
 2. **Configured Render Web Service:** Connected the public GitHub repository (`Zephyrdoestech/BisdakBasics-Eral-Darryll-G01`) to Render deploying from the `main` branch with:
-   - **Build Command:** `bash build.sh` (runs `pip install -r requirements.txt`, `python manage.py collectstatic --no-input`, and `python manage.py migrate`)
+   - **Build Command:** `bash build.sh` (runs `pip install -r requirements.txt`, `python manage.py collectstatic --no-input`, `python manage.py migrate`, and `python manage.py seed_demo_data`)
    - **Start Command:** `python -m gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --log-file -`
 3. **Set Environment Variables on Render (never committed to Git):**
    - `SECRET_KEY` (generated random production secret)
@@ -99,7 +99,7 @@ The test suite (`core/tests.py`) runs **54 automated tests** covering:
    - `ALLOWED_HOSTS=bisdak-basics.onrender.com` (also auto-populated via `RENDER_EXTERNAL_HOSTNAME`)
    - `CSRF_TRUSTED_ORIGINS=https://bisdak-basics.onrender.com` (also auto-populated via `RENDER_EXTERNAL_HOSTNAME` / `RENDER_EXTERNAL_URL`)
    - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET=lesson-audio`
-4. **Verified Seed Data & Test Accounts:** Confirmed migrations `0001`–`0009` applied (seeding 4 lessons, 20 lesson phrases, phrasebook entries, 4 five-question quizzes, and 6 grammar exercises) and provisioned the `learner.test` and `admin.test` accounts.
+4. **Verified Seed Data & Test Accounts:** Confirmed migrations `0001`–`0010` and `seed_demo_data` applied (seeding 4 lessons, 20 lesson phrases, 4 phrasebook categories, 20+ phrasebook entries, 6 five-question quizzes / 30 questions, 10 beginner grammar exercises, presentation learner activity, and sample moderation queues) and provisioned `learner.test`, `admin.test`, and 3 demo learner accounts.
 5. **Verified Live HTTPS Site:** Tested `https://bisdak-basics.onrender.com/` over HTTPS, verified static CSS/JS/SVG assets via WhiteNoise, verified custom 404 rendering on invalid URLs, and verified both learner and administrator portals.
 
 ## Repository Safety

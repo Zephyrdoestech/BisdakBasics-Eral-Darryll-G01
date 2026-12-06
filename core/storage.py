@@ -1,6 +1,6 @@
 import json
 import mimetypes
-import os
+import posixpath
 import uuid
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -109,10 +109,21 @@ class SupabaseAudioStorage(Storage):
     def get_available_name(self, name, max_length=None):
         if self.local:
             return self.local.get_available_name(name, max_length)
-        path, filename = os.path.split(name)
-        stem, extension = os.path.splitext(filename)
-        unique_name = f"{stem}-{uuid.uuid4().hex}{extension}"
-        return os.path.join(path, unique_name) if path else unique_name
+        normalized = name.replace("\\", "/")
+        path, filename = posixpath.split(normalized)
+        stem, extension = posixpath.splitext(filename)
+        suffix = f"-{uuid.uuid4().hex}"
+        if max_length is not None:
+            prefix = f"{path}/" if path else ""
+            max_stem = max_length - len(prefix) - len(suffix) - len(extension)
+            if max_stem < 1:
+                max_token = max(1, max_length - len(prefix) - len(extension))
+                unique_name = f"{uuid.uuid4().hex[:max_token]}{extension}"
+            else:
+                unique_name = f"{stem[:max_stem]}{suffix}{extension}"
+        else:
+            unique_name = f"{stem}{suffix}{extension}"
+        return f"{path}/{unique_name}" if path else unique_name
 
     def url(self, name):
         if self.local:

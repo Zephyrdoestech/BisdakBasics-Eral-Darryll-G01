@@ -153,7 +153,7 @@ class Command(BaseCommand):
             last_name="Tester",
             role=User.Role.LEARNER,
             location="Cebu City",
-            learning_goal="Practice 15 minutes daily",
+            learning_goal="15 min daily",
         )
         maya = _ensure_user(
             username="maya.santos",
@@ -163,7 +163,7 @@ class Command(BaseCommand):
             last_name="Santos",
             role=User.Role.LEARNER,
             location="Cebu City",
-            learning_goal="Practice 15 minutes daily",
+            learning_goal="15 min daily",
         )
         carlo = _ensure_user(
             username="carlo.reyes",
@@ -173,7 +173,7 @@ class Command(BaseCommand):
             last_name="Reyes",
             role=User.Role.LEARNER,
             location="Mandaue City",
-            learning_goal="Practice 10 minutes daily",
+            learning_goal="10 min daily",
         )
         ana = _ensure_user(
             username="ana.villanueva",
@@ -183,7 +183,7 @@ class Command(BaseCommand):
             last_name="Villanueva",
             role=User.Role.LEARNER,
             location="Lapu-Lapu City",
-            learning_goal="Practice 10 minutes daily",
+            learning_goal="10 min daily",
         )
 
         lessons = {

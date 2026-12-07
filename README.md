@@ -4,7 +4,7 @@
 
 - **Deployment Link:** [https://bisdak-basics.onrender.com/](https://bisdak-basics.onrender.com/)
 - **GitHub Repository:** [https://github.com/Zephyrdoestech/BisdakBasics-Eral-Darryll-G01](https://github.com/Zephyrdoestech/BisdakBasics-Eral-Darryll-G01)
-- **Final SRS:** [docs/BisdakBasics-Eral-Darryll-G01-SRS.pdf](docs/BisdakBasics-Eral-Darryll-G01-SRS.pdf)
+- **Final SDD:** [docs/BisdakBasics-Eral-Darryll-G01-SDD.pdf](docs/BisdakBasics-Eral-Darryll-G01-SDD.pdf)
 
 ## Test Accounts (Deployed Site)
 
@@ -80,7 +80,7 @@ Ensure `.env` points `DATABASE_URL` to a PostgreSQL user with `CREATEDB` permiss
 python manage.py test core accounts
 ```
 
-The test suite (`core/tests.py`) runs **62 automated tests** covering:
+The test suite (`core/tests.py`) runs **64 automated tests** covering:
 - Production settings & security headers (`CSRF_TRUSTED_ORIGINS`, `SECURE_HSTS_SECONDS`, `SECURE_CONTENT_TYPE_NOSNIFF`, `X_FRAME_OPTIONS`, `SESSION_COOKIE_HTTPONLY`).
 - Server-side validation, PostgreSQL constraints, atomic transactions, and delete confirmations.
 - Role-based access control (learner vs. administrator isolation, cross-user 404s, POST-only mutations, custom 403/404/500 pages).

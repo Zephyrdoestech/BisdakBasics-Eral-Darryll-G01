@@ -43,7 +43,7 @@ Use these non-privileged test credentials to verify both roles on the live site:
 - WhiteNoise + Gunicorn on Render
 - Supabase Storage (`lesson-audio` bucket) for uploaded audio files
 
-PostgreSQL is the primary database; if `DATABASE_URL` is omitted or PostgreSQL cannot be reached (and `DB_SQLITE_FALLBACK=True`), the application automatically falls back to `db.sqlite3`.
+PostgreSQL is the primary database and is strictly enforced in production (`DEBUG=False`). In local development (`DEBUG=True`) or when `DB_SQLITE_FALLBACK=True`, the application automatically falls back to `db.sqlite3` if `DATABASE_URL` is omitted or PostgreSQL is unreachable.
 
 ## Run Locally
 

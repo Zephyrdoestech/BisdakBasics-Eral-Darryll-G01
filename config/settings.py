@@ -78,7 +78,7 @@ def _configure_database(database_url, allow_sqlite_fallback=True, check_timeout=
 
 
 DATABASE_URL = env("DATABASE_URL", default="").strip()
-DB_SQLITE_FALLBACK = env.bool("DB_SQLITE_FALLBACK", default=True)
+DB_SQLITE_FALLBACK = env.bool("DB_SQLITE_FALLBACK", default=DEBUG)
 DB_FALLBACK_CHECK_TIMEOUT = env.int("DB_FALLBACK_CHECK_TIMEOUT", default=3)
 
 DATABASES = {
